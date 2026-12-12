@@ -6,6 +6,7 @@
 <title>写真を送る</title>
 <style>
   * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; }
   body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #222; background: #f4f4f2; }
   header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #fff; border-bottom: 1px solid #ddd; }
   header h1 { font-size: 17px; margin: 0; font-weight: 600; }
@@ -16,10 +17,11 @@
   button.small { padding: 8px 12px; font-size: 14px; }
   button:disabled { opacity: .5; }
   label.f { display: block; font-size: 14px; color: #555; margin: 10px 0 4px; }
-  label.f input, select { width: 100%; font-size: 16px; padding: 8px; border: 1px solid #aaa; border-radius: 8px; background: #fff; }
+  label.f input, label.f select { display: block; width: 100%; min-width: 0; font-size: 16px; padding: 8px; border: 1px solid #aaa; border-radius: 8px; background: #fff; }
   .num { display: flex; align-items: center; gap: 8px; }
-  .num input { flex: 1; font-size: 26px; text-align: center; padding: 6px; border: 1px solid #aaa; border-radius: 8px; }
-  .num button { width: 56px; font-size: 22px; padding: 6px; }
+  .num input { flex: 1; min-width: 0; width: 100%; font-size: 26px; text-align: center; padding: 6px; border: 1px solid #aaa; border-radius: 8px; }
+  .num button { flex: 0 0 56px; width: 56px; font-size: 22px; padding: 6px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .part { border-top: 1px solid #eee; padding: 10px 0; }
   .part:first-child { border-top: none; }
   .part-head { display: flex; justify-content: space-between; align-items: center; }
@@ -50,7 +52,6 @@
     <strong>設定</strong>
     <label class="f">写真受付の URL（GAS のウェブアプリの URL。…/exec で終わる）<input id="setUrl" inputmode="url"></label>
     <label class="f">合言葉<input id="setToken" type="password" autocomplete="off"></label>
-    <label class="f">点検者<input id="setInspector" placeholder="姓・姓"></label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">
       <button id="btnSave" class="main">保存して接続</button>
       <button id="btnClose">閉じる</button>
@@ -66,6 +67,12 @@
       <input id="number" inputmode="numeric" maxlength="4">
       <button id="btnPlus" aria-label="1つ増やす">＋</button>
     </div>
+    <label class="f">樹種（カナ）<input id="species" placeholder="ケヤキ"></label>
+    <div class="grid2">
+      <label class="f">直径（cm・整数）<input id="diameter" inputmode="numeric" placeholder="32"></label>
+      <label class="f">点検日<input id="date" type="date"></label>
+    </div>
+    <label class="f">点検者<input id="inspector" placeholder="姓・姓"></label>
   </section>
 
   <section class="card" id="parts"></section>
@@ -220,6 +227,11 @@ async function sendAndOpen() {
   const number = $('number').value.replace(/\D/g, '');
   if (!route) { setMsg(msg, '路線名を選んでください', 'err'); return; }
   if (number.length !== 4) { setMsg(msg, '番号は4桁の数字で入れてください', 'err'); return; }
+  const species = $('species').value.trim();
+  const diameter = $('diameter').value.trim();
+  const date = $('date').value || todayString();
+  const inspector = $('inspector').value.trim();
+  if (diameter && !/^[1-9][0-9]*$/.test(diameter)) { setMsg(msg, '直径は整数で入れてください', 'err'); return; }
 
   sending = true;
   $('btnSend').disabled = true;
@@ -266,18 +278,21 @@ async function sendAndOpen() {
   q.set(f.entries.number, number);
   if (f.dateSplit) {
     // 日付が年・月・日に分かれた形のとき
-    const d = new Date();
-    q.set(f.entries.date + '_year', String(d.getFullYear()));
-    q.set(f.entries.date + '_month', String(d.getMonth() + 1));
-    q.set(f.entries.date + '_day', String(d.getDate()));
+    const [y, m, d] = date.split('-');
+    q.set(f.entries.date + '_year', String(+y));
+    q.set(f.entries.date + '_month', String(+m));
+    q.set(f.entries.date + '_day', String(+d));
   } else {
-    q.set(f.entries.date, todayString());
+    q.set(f.entries.date, date);
   }
-  if (store.inspector) q.set(f.entries.inspector, store.inspector);
+  if (inspector) q.set(f.entries.inspector, inspector);
+  if (species && f.entries.species) q.set(f.entries.species, species);
+  if (diameter && f.entries.diameter) q.set(f.entries.diameter, diameter);
   q.set(f.entries.photos, lines.length ? lines.join('\n') : '写真なし');
 
   // 次の木の準備
   store.route = route;
+  store.inspector = inspector;
   store.nextNumber = parseInt(number, 10) + 1;
   saveStore();
   parts.forEach((part) => { picked[part].forEach((p) => URL.revokeObjectURL(p.preview)); picked[part] = []; });
@@ -290,7 +305,6 @@ async function sendAndOpen() {
 function openSettings() {
   $('setUrl').value = store.url;
   $('setToken').value = store.token;
-  $('setInspector').value = store.inspector;
   setMsg($('setMsg'), '');
   $('settings').hidden = false;
   $('settings').scrollIntoView({ behavior: 'smooth' });
@@ -304,7 +318,6 @@ async function saveSettings() {
   }
   store.url = url;
   store.token = $('setToken').value.trim();
-  store.inspector = $('setInspector').value.trim();
   setMsg($('setMsg'), '接続しています…');
   try {
     const cfg = await callGas({ action: 'config' });
@@ -333,6 +346,10 @@ function showMain() {
   });
   if (routes.indexOf(store.route) >= 0) sel.value = store.route;
   $('number').value = pad4(store.nextNumber);
+  $('inspector').value = store.inspector || '';
+  $('date').value = todayString(); // 点検日は開いた日（変えたいときは手で直す）
+  $('species').value = '';
+  $('diameter').value = '';
   renderParts();
 }
 
