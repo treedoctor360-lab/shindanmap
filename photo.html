@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写真を送る</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #222; background: #f4f4f2; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #fff; border-bottom: 1px solid #ddd; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  main { max-width: 560px; margin: 0 auto; padding: 10px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  button { font-size: 16px; padding: 12px; border-radius: 8px; border: 1px solid #aaa; background: #fff; color: #222; }
+  button.main { background: #1f5fa5; color: #fff; border-color: #1f5fa5; font-weight: 600; width: 100%; }
+  button.small { padding: 8px 12px; font-size: 14px; }
+  button:disabled { opacity: .5; }
+  label.f { display: block; font-size: 14px; color: #555; margin: 10px 0 4px; }
+  label.f input, select { width: 100%; font-size: 16px; padding: 8px; border: 1px solid #aaa; border-radius: 8px; background: #fff; }
+  .num { display: flex; align-items: center; gap: 8px; }
+  .num input { flex: 1; font-size: 26px; text-align: center; padding: 6px; border: 1px solid #aaa; border-radius: 8px; }
+  .num button { width: 56px; font-size: 22px; padding: 6px; }
+  .part { border-top: 1px solid #eee; padding: 10px 0; }
+  .part:first-child { border-top: none; }
+  .part-head { display: flex; justify-content: space-between; align-items: center; }
+  .part-head strong { font-size: 16px; }
+  .pick { display: inline-block; padding: 8px 12px; border: 1px solid #1f5fa5; color: #1f5fa5; border-radius: 8px; font-size: 14px; }
+  .pick input { display: none; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .thumb { position: relative; width: 72px; height: 72px; border-radius: 6px; overflow: hidden; background: #eee; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb button { position: absolute; top: 2px; right: 2px; padding: 0 6px; font-size: 14px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; border: none; }
+  .thumb .st { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; text-align: center; color: #fff; background: rgba(0,0,0,.55); }
+  .msg { font-size: 14px; margin-top: 8px; }
+  .ok { color: #2b7a1e; } .warn { color: #a36200; } .err { color: #b3261e; }
+  .hint { font-size: 12px; color: #666; margin: 6px 0 0; }
+  footer { text-align: center; font-size: 11px; color: #888; padding: 16px 0 24px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>写真を送る</h1>
+  <button class="small" id="btnSettings">設定</button>
+</header>
+
+<main>
+  <!-- 設定（初回、または「設定」を押したとき） -->
+  <section class="card" id="settings" hidden>
+    <strong>設定</strong>
+    <label class="f">写真受付の URL（GAS のウェブアプリの URL。…/exec で終わる）<input id="setUrl" inputmode="url"></label>
+    <label class="f">合言葉<input id="setToken" type="password" autocomplete="off"></label>
+    <label class="f">点検者<input id="setInspector" placeholder="姓・姓"></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">
+      <button id="btnSave" class="main">保存して接続</button>
+      <button id="btnClose">閉じる</button>
+    </div>
+    <div class="msg" id="setMsg"></div>
+  </section>
+
+  <section class="card">
+    <label class="f" style="margin-top:0">路線名<select id="route"></select></label>
+    <div class="label" style="font-size:14px;color:#555;margin:12px 0 4px">樹木番号</div>
+    <div class="num">
+      <button id="btnMinus" aria-label="1つ減らす">−</button>
+      <input id="number" inputmode="numeric" maxlength="4">
+      <button id="btnPlus" aria-label="1つ増やす">＋</button>
+    </div>
+  </section>
+
+  <section class="card" id="parts"></section>
+
+  <button id="btnSend" class="main">写真を送ってフォームへ</button>
+  <div class="msg" id="sendMsg"></div>
+  <p class="hint">写真はこの端末で縮小（長い辺 1600px）してから送ります。写真のない木は、何も選ばずに押せばフォームが開きます。</p>
+</main>
+
+<footer>© 2026– Koh Kitsukawa. All rights reserved.</footer>
+
+<script>
+// ───────── 設定値 ─────────
+const MAX_SIDE = 1600;     // 縮小後の長い辺（px）
+const JPEG_QUALITY = 0.8;  // JPEG の画質（0〜1）
+const STORE_KEY = 'photo-sender-v1';
+
+// ───────── 端末に残す値（localStorage が使えない環境でも動くようにする） ─────────
+function loadStore() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; }
+}
+function saveStore() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch (e) { /* 開いている間だけ覚える */ }
+}
+const store = Object.assign(
+  { url: '', token: '', inspector: '', config: null, route: '', nextNumber: 1 },
+  loadStore()
+);
+
+const $ = (id) => document.getElementById(id);
+const pad4 = (n) => String(Math.max(0, Math.min(9999, n))).padStart(4, '0');
+
+function todayString() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function setMsg(el, text, cls) { el.textContent = text; el.className = 'msg ' + (cls || ''); }
+
+// ───────── GAS とのやり取り ─────────
+// Content-Type を text/plain にすると、事前確認（プリフライト）なしで GAS に送れる
+async function callGas(payload) {
+  const res = await fetch(store.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ token: store.token }, payload)),
+  });
+  if (!res.ok) throw new Error('通信エラー（' + res.status + '）');
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || '受付でエラーになりました');
+  return data;
+}
+
+// ───────── 写真の選択と縮小 ─────────
+// parts[部位] = [{ file, preview, status: '' | '送信中' | '済' | '失敗', url }]
+const picked = {};
+// その木で、部位ごとに「前の写真を差し替え前へ移す」指示をもう送ったか
+let cleared = {};
+
+function renderParts() {
+  const box = $('parts');
+  box.textContent = '';
+  const parts = (store.config && store.config.parts) || [];
+  if (!parts.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = '「設定」で写真受付につなぐと、ここに部位が出ます。';
+    box.appendChild(p);
+    return;
+  }
+  parts.forEach((part) => {
+    if (!picked[part]) picked[part] = [];
+    const wrap = document.createElement('div');
+    wrap.className = 'part';
+
+    const head = document.createElement('div');
+    head.className = 'part-head';
+    const title = document.createElement('strong');
+    title.textContent = part + '（' + picked[part].length + '枚）';
+    const pick = document.createElement('label');
+    pick.className = 'pick';
+    pick.textContent = '撮る・選ぶ';
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = true;
+    input.onchange = () => {
+      [...input.files].forEach((f) => picked[part].push({ file: f, preview: URL.createObjectURL(f), status: '' }));
+      renderParts();
+    };
+    pick.appendChild(input);
+    head.append(title, pick);
+    wrap.appendChild(head);
+
+    const thumbs = document.createElement('div');
+    thumbs.className = 'thumbs';
+    picked[part].forEach((p, i) => {
+      const t = document.createElement('div');
+      t.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = p.preview;
+      img.alt = part + ' ' + (i + 1);
+      const del = document.createElement('button');
+      del.textContent = '×';
+      del.setAttribute('aria-label', 'この写真を外す');
+      del.onclick = () => { URL.revokeObjectURL(p.preview); picked[part].splice(i, 1); renderParts(); };
+      t.append(img, del);
+      if (p.status) {
+        const st = document.createElement('div');
+        st.className = 'st';
+        st.textContent = p.status;
+        t.appendChild(st);
+      }
+      thumbs.appendChild(t);
+    });
+    wrap.appendChild(thumbs);
+    box.appendChild(wrap);
+  });
+}
+
+/** 写真を縮小して JPEG の base64（先頭の data:… を除いた文字）にする */
+async function resizeToBase64(file) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (e) {
+    bitmap = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('写真を読み込めませんでした'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const w = bitmap.width, h = bitmap.height;
+  const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+  return dataUrl.slice(dataUrl.indexOf(',') + 1);
+}
+
+// ───────── 送信してフォームへ ─────────
+let sending = false;
+
+async function sendAndOpen() {
+  if (sending) return;
+  const msg = $('sendMsg');
+  if (!store.config) { setMsg(msg, '先に「設定」で写真受付につないでください', 'err'); openSettings(); return; }
+  const route = $('route').value;
+  const number = $('number').value.replace(/\D/g, '');
+  if (!route) { setMsg(msg, '路線名を選んでください', 'err'); return; }
+  if (number.length !== 4) { setMsg(msg, '番号は4桁の数字で入れてください', 'err'); return; }
+
+  sending = true;
+  $('btnSend').disabled = true;
+  let failed = 0;
+  const parts = store.config.parts;
+  const total = parts.reduce((n, p) => n + picked[p].length, 0);
+  let done = 0;
+
+  for (const part of parts) {
+    const list = picked[part];
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.status === '済') { done++; continue; }
+      p.status = '送信中'; renderParts();
+      setMsg(msg, '送信中… ' + (done + 1) + ' / ' + total);
+      try {
+        const data = await resizeToBase64(p.file);
+        // その部位で最初に送る1枚にだけ replace を付ける（受付側で、前に送った写真を「差し替え前」へ移す）
+        const replace = !cleared[part];
+        const res = await callGas({ action: 'upload', route, number, part, index: i + 1, total: list.length, replace, data });
+        cleared[part] = true;
+        p.status = '済'; p.url = res.url; p.name = res.name;
+        done++;
+      } catch (e) {
+        p.status = '失敗'; failed++;
+      }
+      renderParts();
+    }
+  }
+
+  sending = false;
+  $('btnSend').disabled = false;
+  if (failed) {
+    setMsg(msg, failed + ' 枚送れませんでした。電波のよい所で、もう一度「写真を送ってフォームへ」を押してください（送れた写真は送り直しません）', 'err');
+    return;
+  }
+
+  // フォームを事前入力で開く
+  const f = store.config.form;
+  const lines = [];
+  parts.forEach((part) => picked[part].forEach((p) => lines.push(p.name + ' ' + p.url)));
+  const q = new URLSearchParams({ usp: 'pp_url' });
+  q.set(f.entries.route, route);
+  q.set(f.entries.number, number);
+  q.set(f.entries.date, todayString());
+  if (store.inspector) q.set(f.entries.inspector, store.inspector);
+  q.set(f.entries.photos, lines.length ? lines.join('\n') : '写真なし');
+
+  // 次の木の準備
+  store.route = route;
+  store.nextNumber = parseInt(number, 10) + 1;
+  saveStore();
+  parts.forEach((part) => { picked[part].forEach((p) => URL.revokeObjectURL(p.preview)); picked[part] = []; });
+  cleared = {};
+
+  location.href = f.base + '?' + q.toString();
+}
+
+// ───────── 設定 ─────────
+function openSettings() {
+  $('setUrl').value = store.url;
+  $('setToken').value = store.token;
+  $('setInspector').value = store.inspector;
+  setMsg($('setMsg'), '');
+  $('settings').hidden = false;
+  $('settings').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function saveSettings() {
+  const url = $('setUrl').value.trim();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) {
+    setMsg($('setMsg'), 'URL は https://script.google.com/…/exec の形にしてください', 'err');
+    return;
+  }
+  store.url = url;
+  store.token = $('setToken').value.trim();
+  store.inspector = $('setInspector').value.trim();
+  setMsg($('setMsg'), '接続しています…');
+  try {
+    const cfg = await callGas({ action: 'config' });
+    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form };
+    saveStore();
+    showMain();
+    setMsg($('setMsg'), '接続しました（' + cfg.title + '）', 'ok');
+    setTimeout(() => { $('settings').hidden = true; }, 800);
+  } catch (e) {
+    saveStore();
+    setMsg($('setMsg'), '接続できませんでした：' + e.message, 'err');
+  }
+}
+
+function showMain() {
+  const sel = $('route');
+  sel.textContent = '';
+  const routes = (store.config && store.config.routes) || [];
+  const empty = document.createElement('option');
+  empty.value = ''; empty.textContent = '（選んでください）';
+  sel.appendChild(empty);
+  routes.forEach((r) => {
+    const o = document.createElement('option');
+    o.value = r; o.textContent = r;
+    sel.appendChild(o);
+  });
+  if (routes.indexOf(store.route) >= 0) sel.value = store.route;
+  $('number').value = pad4(store.nextNumber);
+  renderParts();
+}
+
+// ───────── ボタン ─────────
+$('btnSettings').onclick = openSettings;
+$('btnClose').onclick = () => { $('settings').hidden = true; };
+$('btnSave').onclick = saveSettings;
+$('btnMinus').onclick = () => { store.nextNumber = Math.max(1, (parseInt($('number').value, 10) || 1) - 1); saveStore(); $('number').value = pad4(store.nextNumber); };
+$('btnPlus').onclick = () => { store.nextNumber = (parseInt($('number').value, 10) || 0) + 1; saveStore(); $('number').value = pad4(store.nextNumber); };
+$('number').onchange = () => { store.nextNumber = parseInt($('number').value, 10) || 1; saveStore(); $('number').value = pad4(store.nextNumber); };
+$('btnSend').onclick = sendAndOpen;
+// 路線名や番号を変えたら別の木なので、差し替えの記録と送信済みの印を消す
+function resetSent() { cleared = {}; Object.keys(picked).forEach((k) => picked[k].forEach((p) => { p.status = ''; })); renderParts(); }
+$('route').addEventListener('change', resetSent);
+$('number').addEventListener('change', resetSent);
+['btnMinus', 'btnPlus'].forEach((id) => $(id).addEventListener('click', resetSent));
+
+// ───────── 起動 ─────────
+showMain();
+if (!store.config) openSettings();
+</script>
+</body>
+</html>
