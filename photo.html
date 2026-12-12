@@ -264,7 +264,15 @@ async function sendAndOpen() {
   const q = new URLSearchParams({ usp: 'pp_url' });
   q.set(f.entries.route, route);
   q.set(f.entries.number, number);
-  q.set(f.entries.date, todayString());
+  if (f.dateSplit) {
+    // 日付が年・月・日に分かれた形のとき
+    const d = new Date();
+    q.set(f.entries.date + '_year', String(d.getFullYear()));
+    q.set(f.entries.date + '_month', String(d.getMonth() + 1));
+    q.set(f.entries.date + '_day', String(d.getDate()));
+  } else {
+    q.set(f.entries.date, todayString());
+  }
   if (store.inspector) q.set(f.entries.inspector, store.inspector);
   q.set(f.entries.photos, lines.length ? lines.join('\n') : '写真なし');
 
