@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>位置の記録</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #222; background: #f4f4f2; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #fff; border-bottom: 1px solid #ddd; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  main { max-width: 560px; margin: 0 auto; padding: 10px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 2px 0; }
+  .label { color: #666; }
+  #map { height: 300px; border-radius: 10px; border: 1px solid #ddd; margin-bottom: 10px; }
+  button { font-size: 16px; padding: 12px; border-radius: 8px; border: 1px solid #aaa; background: #fff; color: #222; }
+  button.main { background: #1f5fa5; color: #fff; border-color: #1f5fa5; font-weight: 600; }
+  button.small { padding: 8px 12px; font-size: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .num { display: flex; align-items: center; gap: 8px; }
+  .num input { flex: 1; font-size: 26px; text-align: center; padding: 6px; border: 1px solid #aaa; border-radius: 8px; }
+  .num button { width: 56px; font-size: 22px; padding: 6px; }
+  label.f { display: block; font-size: 14px; color: #555; margin: 10px 0 4px; }
+  label.f input, label.f textarea { width: 100%; font-size: 16px; padding: 8px; border: 1px solid #aaa; border-radius: 8px; }
+  label.f textarea { height: 90px; font-size: 12px; }
+  .msg { font-size: 13px; margin-top: 6px; }
+  .ok { color: #2b7a1e; } .warn { color: #a36200; } .err { color: #b3261e; }
+  .hint { font-size: 12px; color: #666; margin: 6px 0 0; }
+  footer { text-align: center; font-size: 11px; color: #888; padding: 16px 0 24px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>位置の記録</h1>
+  <button class="small" id="btnSettings">設定</button>
+</header>
+
+<main>
+  <!-- 設定（初回、または「設定」を押したとき） -->
+  <section class="card" id="settings" hidden>
+    <strong>設定</strong>
+    <label class="f">フォームの事前入力URL（スプレッドシートの「設定」シートからコピー）
+      <textarea id="setUrl" placeholder="https://docs.google.com/forms/d/e/..../viewform?usp=pp_url&entry...."></textarea>
+    </label>
+    <div class="msg" id="urlMsg"></div>
+    <label class="f">区（フォームの選択肢と同じ文字で）<input id="setWard"></label>
+    <label class="f">路線名<input id="setRoute"></label>
+    <label class="f">点検者<input id="setInspector" placeholder="姓・姓"></label>
+    <div class="grid2" style="margin-top:12px">
+      <button id="btnSave" class="main">保存</button>
+      <button id="btnClose">閉じる</button>
+    </div>
+    <hr style="margin:16px 0;border:none;border-top:1px solid #ddd">
+    <strong>記録</strong>
+    <p class="hint">フォームを開いた木の番号と位置を、この端末に残しています（<span id="logCount">0</span>本）。</p>
+    <div class="grid2" style="margin-top:8px">
+      <button id="btnExport" class="small">CSVで書き出す</button>
+      <button id="btnClear" class="small">記録を消す</button>
+    </div>
+  </section>
+
+  <!-- 毎回の画面 -->
+  <section class="card" id="info">
+    <div class="row"><span class="label">区</span><span id="vWard">-</span></div>
+    <div class="row"><span class="label">路線名</span><span id="vRoute">-</span></div>
+    <div class="row"><span class="label">点検者</span><span id="vInspector">-</span></div>
+  </section>
+
+  <div id="map"></div>
+
+  <section class="card">
+    <div class="row"><span class="label">誤差</span><span id="vAcc">-</span></div>
+    <div class="row"><span class="label">緯度・経度</span><span id="vLatLng">-</span></div>
+    <p class="hint">ピンは指でずらすか、地図をタップして動かせます。青い点はフォームを開いた木です。</p>
+    <div class="msg" id="gpsMsg"></div>
+  </section>
+
+  <section class="card">
+    <div class="label" style="font-size:14px;margin-bottom:6px">次の番号</div>
+    <div class="num">
+      <button id="btnMinus" aria-label="1つ減らす">−</button>
+      <input id="number" inputmode="numeric" maxlength="4">
+      <button id="btnPlus" aria-label="1つ増やす">＋</button>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <button id="btnLocate">現在地を取得</button>
+    <button id="btnOpen" class="main">フォームへ</button>
+  </div>
+  <p class="hint" style="text-align:center">位置が取れないときも「フォームへ」で開けます（緯度・経度は空欄）。</p>
+</main>
+
+<footer>© 2026– Koh Kitsukawa. All rights reserved.</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ───────── 端末に残す値（localStorage が使えない環境でも動くようにする） ─────────
+const STORE_KEY = 'location-recorder-v1';
+
+function loadStore() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; }
+  catch (e) { return {}; }
+}
+function saveStore() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
+  catch (e) { /* 保存できない環境では、開いている間だけ覚える */ }
+}
+
+const store = Object.assign(
+  { prefillUrl: '', ward: '', route: '', inspector: '', nextNumber: 1, log: [] },
+  loadStore()
+);
+
+// ───────── 事前入力URLの読み取り ─────────
+// GAS が入れた仮の値で、どの entry が何の項目かを見分ける。
+// 仮の値のどれにも当たらない entry が1つだけ残れば、それを「区」とする（区名をコードに書かないため）。
+const PLACEHOLDERS = {
+  route: '__ROUTE__',
+  number: '9999',
+  date: '2000-01-01',
+  inspector: '__INSPECTOR__',
+  lat: '11.111111',
+  lng: '122.222222',
+};
+
+function parsePrefillUrl(text) {
+  let url;
+  try { url = new URL(text.trim()); } catch (e) { return { error: 'URLの形になっていません' }; }
+  if (!url.hostname.endsWith('google.com')) return { error: 'Googleフォームの URL ではありません' };
+
+  const map = {};
+  const others = [];
+  for (const [key, value] of url.searchParams) {
+    if (!key.startsWith('entry.')) continue;
+    const found = Object.keys(PLACEHOLDERS).find((k) => PLACEHOLDERS[k] === value);
+    if (found) map[found] = key;
+    else others.push(key);
+  }
+  const missing = Object.keys(PLACEHOLDERS).filter((k) => !map[k]);
+  if (missing.length) return { error: '見つからない項目があります：' + missing.join('、') };
+  if (others.length !== 1) return { error: '区の項目を見分けられませんでした' };
+  map.ward = others[0];
+
+  return { base: url.origin + url.pathname, map };
+}
+
+// ───────── 画面の部品 ─────────
+const $ = (id) => document.getElementById(id);
+
+function pad4(n) { return String(Math.max(0, Math.min(9999, n))).padStart(4, '0'); }
+
+function todayString() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + mm + '-' + dd;
+}
+
+function showInfo() {
+  $('vWard').textContent = store.ward || '（未設定）';
+  $('vRoute').textContent = store.route || '（未設定）';
+  $('vInspector').textContent = store.inspector || '（未設定）';
+  $('number').value = pad4(store.nextNumber);
+  $('logCount').textContent = store.log.length;
+}
+
+function openSettings() {
+  $('setUrl').value = store.prefillUrl;
+  $('setWard').value = store.ward;
+  $('setRoute').value = store.route;
+  $('setInspector').value = store.inspector;
+  $('urlMsg').textContent = '';
+  $('settings').hidden = false;
+  $('settings').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ───────── 地図 ─────────
+const map = L.map('map').setView([34.69, 135.19], 13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors',
+}).addTo(map);
+
+let marker = null;      // 今の木のピン
+let accCircle = null;   // 誤差の円
+let current = null;     // { lat, lng, acc }
+const doneLayer = L.layerGroup().addTo(map);
+
+function setPosition(lat, lng, acc) {
+  current = { lat, lng, acc };
+  if (!marker) {
+    marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+    marker.on('dragend', () => {
+      const p = marker.getLatLng();
+      setPosition(p.lat, p.lng, null); // 手で直したら誤差は表示しない
+    });
+  } else {
+    marker.setLatLng([lat, lng]);
+  }
+  if (accCircle) { map.removeLayer(accCircle); accCircle = null; }
+  if (acc) accCircle = L.circle([lat, lng], { radius: acc, weight: 1, fillOpacity: 0.1 }).addTo(map);
+
+  $('vLatLng').textContent = lat.toFixed(6) + ', ' + lng.toFixed(6);
+  $('vAcc').textContent = acc ? '約 ' + Math.round(acc) + ' m' : '手で修正';
+  $('vAcc').className = acc && acc > 15 ? 'warn' : '';
+}
+
+map.on('click', (e) => setPosition(e.latlng.lat, e.latlng.lng, null));
+
+function drawDone() {
+  doneLayer.clearLayers();
+  store.log.forEach((r) => {
+    if (r.lat == null) return;
+    L.circleMarker([r.lat, r.lng], { radius: 6, color: '#1f5fa5', fillOpacity: 0.8 })
+      .bindTooltip(r.number, { permanent: true, direction: 'bottom', offset: [0, 6] })
+      .addTo(doneLayer);
+  });
+}
+
+function locate() {
+  if (!navigator.geolocation) { $('gpsMsg').textContent = 'この端末では位置を取得できません'; $('gpsMsg').className = 'msg err'; return; }
+  $('gpsMsg').textContent = '取得中…'; $('gpsMsg').className = 'msg';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const { latitude, longitude, accuracy } = pos.coords;
+      setPosition(latitude, longitude, accuracy);
+      map.setView([latitude, longitude], 19);
+      $('gpsMsg').textContent = accuracy > 15 ? '誤差が大きいので、ピンの位置を確かめてください' : '';
+      $('gpsMsg').className = 'msg warn';
+    },
+    (err) => {
+      const text = err.code === 1 ? '位置情報の利用が許可されていません（ブラウザの設定で許可してください）' : '位置を取得できませんでした。もう一度押すか、地図をタップしてピンを置いてください';
+      $('gpsMsg').textContent = text; $('gpsMsg').className = 'msg err';
+    },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+  );
+}
+
+// ───────── フォームを開く ─────────
+function openForm() {
+  const parsed = parsePrefillUrl(store.prefillUrl);
+  if (parsed.error) { alertInline('先に「設定」で事前入力URLを入れてください'); openSettings(); return; }
+
+  const number = $('number').value.replace(/\D/g, '');
+  if (number.length !== 4) { alertInline('番号は4桁の数字で入れてください'); return; }
+
+  const p = new URLSearchParams({ usp: 'pp_url' });
+  const m = parsed.map;
+  if (store.route) p.set(m.route, store.route);
+  if (store.ward) p.set(m.ward, store.ward);
+  p.set(m.number, number);
+  p.set(m.date, todayString());
+  if (store.inspector) p.set(m.inspector, store.inspector);
+  if (current) {
+    p.set(m.lat, current.lat.toFixed(6));
+    p.set(m.lng, current.lng.toFixed(6));
+  }
+
+  // 記録を残し、次の番号に進めてからフォームへ移る
+  store.log.push({
+    number, ward: store.ward, route: store.route,
+    lat: current ? +current.lat.toFixed(6) : null,
+    lng: current ? +current.lng.toFixed(6) : null,
+    time: new Date().toISOString(),
+  });
+  store.nextNumber = parseInt(number, 10) + 1;
+  saveStore();
+
+  location.href = parsed.base + '?' + p.toString();
+}
+
+// 画面の下にメッセージを出す（alert はブラウザによって動きが止まるので使わない）
+function alertInline(text) {
+  $('gpsMsg').textContent = text; $('gpsMsg').className = 'msg err';
+  $('gpsMsg').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// ───────── 記録の書き出し・削除 ─────────
+function exportCsv() {
+  const head = ['番号', '区', '路線名', '緯度', '経度', '記録日時'];
+  const rows = store.log.map((r) => [r.number, r.ward, r.route, r.lat ?? '', r.lng ?? '', r.time]);
+  const esc = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+  const csv = '﻿' + [head, ...rows].map((r) => r.map(esc).join(',')).join('\r\n'); // Excel 用に BOM を付ける
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = '位置の記録_' + todayString() + '.csv';
+  a.click();
+}
+
+let clearArmed = false;
+function clearLog() {
+  // 確認ダイアログを使わず、2回押しで消す
+  if (!clearArmed) {
+    clearArmed = true;
+    $('btnClear').textContent = 'もう一度押すと消します';
+    setTimeout(() => { clearArmed = false; $('btnClear').textContent = '記録を消す'; }, 4000);
+    return;
+  }
+  store.log = [];
+  saveStore(); drawDone(); showInfo();
+  clearArmed = false; $('btnClear').textContent = '記録を消す';
+}
+
+// ───────── ボタン ─────────
+$('btnSettings').onclick = openSettings;
+$('btnClose').onclick = () => { $('settings').hidden = true; };
+$('btnSave').onclick = () => {
+  const url = $('setUrl').value.trim();
+  const parsed = parsePrefillUrl(url);
+  if (parsed.error) { $('urlMsg').textContent = parsed.error; $('urlMsg').className = 'msg err'; return; }
+  store.prefillUrl = url;
+  store.ward = $('setWard').value.trim();
+  store.route = $('setRoute').value.trim();
+  store.inspector = $('setInspector').value.trim();
+  saveStore(); showInfo();
+  $('urlMsg').textContent = '保存しました'; $('urlMsg').className = 'msg ok';
+  setTimeout(() => { $('settings').hidden = true; }, 600);
+};
+$('btnMinus').onclick = () => { store.nextNumber = Math.max(1, (parseInt($('number').value, 10) || 1) - 1); saveStore(); showInfo(); };
+$('btnPlus').onclick = () => { store.nextNumber = (parseInt($('number').value, 10) || 0) + 1; saveStore(); showInfo(); };
+$('number').onchange = () => { store.nextNumber = parseInt($('number').value, 10) || 1; saveStore(); showInfo(); };
+$('btnLocate').onclick = locate;
+$('btnOpen').onclick = openForm;
+$('btnExport').onclick = exportCsv;
+$('btnClear').onclick = clearLog;
+
+// ───────── 起動 ─────────
+showInfo();
+drawDone();
+if (!store.prefillUrl) openSettings();
+else locate();
+</script>
+</body>
+</html>
