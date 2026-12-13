@@ -57,6 +57,13 @@
       <button id="btnClose">閉じる</button>
     </div>
     <div class="msg" id="setMsg"></div>
+    <div id="shareBox" hidden style="margin-top:14px;border-top:1px solid #eee;padding-top:12px">
+      <strong>ほかの端末に設定を渡す</strong>
+      <p class="hint">ほかの端末のカメラでこのQRコードを読むと、URLと合言葉が入った状態でこのページが開きます。QRコードとリンクは合言葉と同じ扱いにして、関係者以外に見せないでください。</p>
+      <div id="qr" style="text-align:center;margin:10px 0"></div>
+      <button id="btnCopyLink" class="small">設定用リンクをコピー</button>
+      <div class="msg" id="shareMsg"></div>
+    </div>
   </section>
 
   <section class="card">
@@ -84,6 +91,7 @@
 
 <footer>© 2026– Koh Kitsukawa. All rights reserved.</footer>
 
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script>
 // ───────── 設定値 ─────────
 const MAX_SIDE = 1600;     // 縮小後の長い辺（px）
@@ -306,6 +314,7 @@ function openSettings() {
   $('setUrl').value = store.url;
   $('setToken').value = store.token;
   setMsg($('setMsg'), '');
+  showShare();
   $('settings').hidden = false;
   $('settings').scrollIntoView({ behavior: 'smooth' });
 }
@@ -325,7 +334,7 @@ async function saveSettings() {
     saveStore();
     showMain();
     setMsg($('setMsg'), '接続しました（' + cfg.title + '）', 'ok');
-    setTimeout(() => { $('settings').hidden = true; }, 800);
+    showShare();
   } catch (e) {
     saveStore();
     setMsg($('setMsg'), '接続できませんでした：' + e.message, 'err');
@@ -367,9 +376,62 @@ $('route').addEventListener('change', resetSent);
 $('number').addEventListener('change', resetSent);
 ['btnMinus', 'btnPlus'].forEach((id) => $(id).addEventListener('click', resetSent));
 
+// ───────── 設定用リンク（URL の # 以降に URL と合言葉を入れる。# 以降はサーバーに送られない） ─────────
+function setupLink() {
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ url: store.url, token: store.token }))));
+  return location.origin + location.pathname + '#setup=' + encodeURIComponent(payload);
+}
+
+function showShare() {
+  const box = $('shareBox');
+  if (!store.url || !store.token || !store.config) { box.hidden = true; return; }
+  box.hidden = false;
+  const link = setupLink();
+  $('qr').textContent = '';
+  if (window.qrcode) {
+    const qr = qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 }); // 自分で作った SVG なので innerHTML でよい
+  } else {
+    $('qr').textContent = '（QRコードを表示できませんでした。リンクのコピーを使ってください）';
+  }
+}
+
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(setupLink());
+    setMsg($('shareMsg'), 'コピーしました。関係者だけに送ってください', 'ok');
+  } catch (e) {
+    setMsg($('shareMsg'), 'コピーできませんでした', 'err');
+  }
+}
+
+/** 設定用リンクで開かれたら、URL と合言葉を保存してつなぐ */
+async function readSetupLink() {
+  const m = location.hash.match(/^#setup=(.+)$/);
+  if (!m) return false;
+  // 合言葉が画面や履歴に残らないよう、すぐに # 以降を消す
+  history.replaceState(null, '', location.pathname);
+  try {
+    const data = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+    store.url = data.url;
+    store.token = data.token;
+    saveStore();
+    openSettings();
+    await saveSettings();
+  } catch (e) {
+    openSettings();
+    setMsg($('setMsg'), '設定用リンクを読めませんでした。URLと合言葉を手で入れてください', 'err');
+  }
+  return true;
+}
+
+$('btnCopyLink').onclick = copyLink;
+
 // ───────── 起動 ─────────
 showMain();
-if (!store.config) openSettings();
+readSetupLink().then((used) => { if (!used && !store.config) openSettings(); });
 </script>
 </body>
 </html>
