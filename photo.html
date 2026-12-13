@@ -405,6 +405,12 @@ function renderJudge() {
   const box = $('judge');
   box.textContent = '';
   const items = (store.config && store.config.items) || [];
+  if (!items.length) {
+    const p = document.createElement('p');
+    p.className = 'msg warn';
+    p.textContent = '判定の項目が読み込まれていません。受付（GAS）を新しい版にして、「設定」→「保存」で接続し直してください。';
+    box.appendChild(p);
+  }
   const ans = store.tree.answers || (store.tree.answers = {});
   const texts = {};
   items.forEach((it) => { if (it.kind === 'text') texts[it.title] = it; });
@@ -495,6 +501,7 @@ async function submitDirect() {
   const msg = $('formMsg');
   const t = checkTree(msg);
   if (!t) return;
+  if (!(store.config.items || []).length) { setMsg(msg, '判定の項目が読み込まれていません（「設定」→「保存」で接続し直してください）', 'err'); return; }
   const { q, missing } = buildParams(t);
   if (missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + missing.join('、'), 'err'); return; }
   if (treeRecord && treeRecord.responses.length && !submitArmed) {
