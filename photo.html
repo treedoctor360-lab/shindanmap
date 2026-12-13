@@ -31,7 +31,9 @@
   .pick { display: inline-block; padding: 8px 12px; border: 1px solid #1f5fa5; color: #1f5fa5; border-radius: 8px; font-size: 14px; white-space: nowrap; }
   .pick input { display: none; }
   .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .thumb { position: relative; width: 72px; height: 72px; border-radius: 6px; overflow: hidden; background: #eee; }
+  .thumb { position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #eee; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #888; }
+  .thumb.sent-t { border: 2px solid #2b7a1e; }
+  .thumb.sent-t a { display: block; width: 100%; height: 100%; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
   .thumb button { position: absolute; top: 2px; right: 2px; padding: 0 6px; font-size: 14px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; border: none; }
   .thumb .st { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; text-align: center; color: #fff; background: rgba(0,0,0,.55); }
@@ -115,7 +117,7 @@
     <div id="parts"></div>
     <button id="btnSend" class="sub" style="margin-top:8px">選んだ写真を送る</button>
     <div class="msg" id="sendMsg"></div>
-    <p class="hint">写真はこの端末で縮小（長い辺 1600px）してから送ります。診断の前でも後でも、何回でも送れます。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。</p>
+    <p class="hint">写真はこの端末で縮小（長い辺 1600px）してから送ります。診断の前でも後でも、何回でも送れます。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
   </section>
 
   <button id="btnNext" class="main">次の木へ</button>
@@ -155,6 +157,38 @@ const store = Object.assign(
 );
 
 const $ = (id) => document.getElementById(id);
+
+// ───────── 送った写真の小さい画像（ファイル ID → data URL）。端末に 300 枚分まで残す ─────────
+const THUMB_KEY = 'photo-thumbs-v1';
+let thumbCache = {};
+try { thumbCache = JSON.parse(localStorage.getItem(THUMB_KEY)) || {}; } catch (e) { thumbCache = {}; }
+function saveThumbs() {
+  const ids = Object.keys(thumbCache);
+  if (ids.length > 300) ids.slice(0, ids.length - 300).forEach((id) => { delete thumbCache[id]; });
+  try { localStorage.setItem(THUMB_KEY, JSON.stringify(thumbCache)); } catch (e) { /* 入りきらなければ開いている間だけ */ }
+}
+const thumbLoading = {};
+/** 手元にない小さい画像を受付から取ってくる */
+async function loadThumb(id) {
+  if (!id || thumbCache[id] || thumbLoading[id]) return;
+  thumbLoading[id] = true;
+  try {
+    const res = await callGas({ action: 'thumb', id });
+    thumbCache[id] = res.data;
+    saveThumbs();
+    renderParts();
+  } catch (e) { /* 取れなければ「写真」の文字のまま */ }
+}
+/** 選んだ写真から、送ったあとに見せる小さい画像（長い辺 112px）を作る */
+async function makeThumb(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { return ''; }
+  const sc = 112 / Math.max(bmp.width, bmp.height);
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.7);
+}
 const pad4 = (n) => String(Math.max(0, Math.min(9999, n))).padStart(4, '0');
 
 function todayString() {
@@ -389,15 +423,32 @@ function renderParts() {
     head.append(title, btns);
     wrap.appendChild(head);
 
-    if (sentHere.length) {
-      const s = document.createElement('div');
-      s.className = 'sent';
-      s.textContent = '送信済み：' + sentHere.map((x) => x.name).join('、');
-      wrap.appendChild(s);
-    }
-
-    const thumbs = document.createElement('div');
-    thumbs.className = 'thumbs';
+    const thumbsBox = document.createElement('div');
+    thumbsBox.className = 'thumbs';
+    // 送った写真（緑の枠。押すとドライブで大きく見られる）
+    sentHere.forEach((x) => {
+      const t = document.createElement('div');
+      t.className = 'thumb sent-t';
+      const a = document.createElement('a');
+      a.href = x.url; a.target = '_blank'; a.rel = 'noopener';
+      a.title = x.name;
+      if (x.id && thumbCache[x.id]) {
+        const img = document.createElement('img');
+        img.src = thumbCache[x.id]; img.alt = x.name;
+        a.appendChild(img);
+      } else {
+        a.textContent = '写真';
+        a.style.cssText = 'display:flex;align-items:center;justify-content:center;color:#2b7a1e;text-decoration:none';
+        loadThumb(x.id);
+      }
+      t.appendChild(a);
+      const st = document.createElement('div');
+      st.className = 'st';
+      st.textContent = '済';
+      t.appendChild(st);
+      thumbsBox.appendChild(t);
+    });
+    const thumbs = thumbsBox;
     picked[part].forEach((p, i) => {
       const t = document.createElement('div');
       t.className = 'thumb';
@@ -417,7 +468,7 @@ function renderParts() {
       }
       thumbs.appendChild(t);
     });
-    wrap.appendChild(thumbs);
+    if (thumbs.childNodes.length) wrap.appendChild(thumbs);
     box.appendChild(wrap);
   });
 }
@@ -467,10 +518,12 @@ async function sendPhotos() {
       setMsg(msg, '送信中… ' + (done + failed + 1) + ' / ' + total);
       try {
         const data = await resizeToBase64(p.file);
+        const small = await makeThumb(p.file);
         const replace = !!p.replace && !replaceDone;
         const res = await callGas({ action: 'upload', route: t.route, number: pad4(t.number), part, replace, data });
         if (replace) { store.sent = store.sent.filter((x) => x.part !== part); replaceDone = true; }
-        store.sent.push({ part, name: res.name, url: res.url });
+        store.sent.push({ part, name: res.name, url: res.url, id: res.id });
+        if (small && res.id) { thumbCache[res.id] = small; saveThumbs(); }
         saveStore();
         URL.revokeObjectURL(p.preview);
         list.splice(i, 1); i--; // 送れた写真は一覧から外す
