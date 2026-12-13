@@ -117,7 +117,7 @@
     <div id="parts"></div>
     <button id="btnSend" class="sub" style="margin-top:8px">選んだ写真を送る</button>
     <div class="msg" id="sendMsg"></div>
-    <p class="hint">写真はこの端末で縮小（長い辺 1600px）してから送ります。診断の前でも後でも、何回でも送れます。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
+    <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真はこの端末で縮小（長い辺 1600px）してから送ります。診断の前でも後でも、何回でも送れます。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
   </section>
 
   <button id="btnNext" class="main">次の木へ</button>
@@ -397,36 +397,29 @@ function renderParts() {
     head.className = 'part-head';
     const title = document.createElement('strong');
     title.textContent = part;
-    const pick = document.createElement('label');
-    pick.className = 'pick';
-    pick.textContent = '撮る・選ぶ';
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.multiple = true;
-    input.onchange = () => {
-      [...input.files].forEach((f) => picked[part].push({ file: f, preview: URL.createObjectURL(f), status: '' }));
-      renderParts();
+    // 写真のボタンを作る。camera = true ならカメラを直接開く（capture）。Android の写真選択画面にはカメラがないため分ける
+    const makeBtn = (label, camera, replace) => {
+      const btn = document.createElement('label');
+      btn.className = 'pick';
+      btn.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      if (camera) input.setAttribute('capture', 'environment'); // 背面カメラで撮る
+      else input.multiple = true;                                 // アルバムからは何枚でも選べる
+      input.onchange = () => {
+        [...input.files].forEach((f) => picked[part].push({ file: f, preview: URL.createObjectURL(f), status: '', replace: !!replace }));
+        renderParts();
+      };
+      btn.appendChild(input);
+      return btn;
     };
-    pick.appendChild(input);
-    // 撮り直し：送った写真を「差し替え前」へ移し、新しく選んだ写真に置き換える
-    const redo = document.createElement('label');
-    redo.className = 'pick';
-    redo.textContent = '撮り直す';
-    redo.hidden = !sentHere.length;
-    const input2 = document.createElement('input');
-    input2.type = 'file';
-    input2.accept = 'image/*';
-    input2.multiple = true;
-    input2.onchange = () => {
-      [...input2.files].forEach((f) => picked[part].push({ file: f, preview: URL.createObjectURL(f), status: '', replace: true }));
-      renderParts();
-    };
-    redo.appendChild(input2);
     const btns = document.createElement('div');
     btns.style.display = 'flex';
     btns.style.gap = '6px';
-    btns.append(redo, pick);
+    // 撮り直し：送った写真を「差し替え前」へ移し、新しく撮った写真に置き換える（送った写真があるときだけ出す）
+    if (sentHere.length) btns.append(makeBtn('撮り直す', true, true));
+    btns.append(makeBtn('撮る', true, false), makeBtn('選ぶ', false, false));
     head.append(title, btns);
     wrap.appendChild(head);
 
@@ -511,7 +504,7 @@ async function sendPhotos() {
   if (!t) return;
   const parts = store.config.parts;
   const total = parts.reduce((n, p) => n + picked[p].length, 0);
-  if (!total) { setMsg(msg, '送る写真がありません。部位ごとに「撮る・選ぶ」で選んでください', 'warn'); return; }
+  if (!total) { setMsg(msg, '送る写真がありません。部位ごとに「撮る」か「選ぶ」で写真を入れてください', 'warn'); return; }
 
   sending = true;
   $('btnSend').disabled = true;
