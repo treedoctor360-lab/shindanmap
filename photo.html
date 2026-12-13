@@ -92,8 +92,10 @@
   <!-- ② 診断（フォーム） -->
   <section class="card">
     <h2><span class="step">2</span>診断<span class="done" id="formDone" hidden>フォームを開きました</span></h2>
+    <div class="msg" id="treeInfo" style="margin:0 0 8px"></div>
+    <button id="btnEdit" class="main" hidden style="margin-bottom:8px">この木の診断を直す（別のタブ）</button>
     <button id="btnForm" class="sub">診断フォームを開く（別のタブ）</button>
-    <p class="hint">①の内容が入った状態でフォームが別のタブで開きます。送信したら、このタブに戻ってください。</p>
+    <p class="hint">①の内容が入った状態でフォームが別のタブで開きます。送信したら、このタブに戻ってください。数本前の木を直すときは、①の番号をその木にすると「この木の診断を直す」が出ます。</p>
     <div class="msg" id="formMsg"></div>
   </section>
 
@@ -186,6 +188,7 @@ function treeChanged() {
   readTree();
   showStatus();
   renderParts();
+  lookupTree();
 }
 
 function checkTree(msgEl) {
@@ -196,11 +199,63 @@ function checkTree(msgEl) {
   return t;
 }
 
+// ───────── 木の記録（受付にある回答と写真）を読む ─────────
+let treeRecord = null;   // { route, number, responses: [{ time, editUrl }], photos: [...] }
+let lookupSeq = 0;
+
+async function lookupTree() {
+  const info = $('treeInfo');
+  const t = store.tree;
+  treeRecord = null;
+  $('btnEdit').hidden = true;
+  if (!store.config || !t.route) { setMsg(info, ''); return; }
+  const seq = ++lookupSeq;
+  setMsg(info, 'この木の記録を確かめています…');
+  try {
+    const res = await callGas({ action: 'tree', route: t.route, number: pad4(t.number) });
+    if (seq !== lookupSeq) return; // 途中で別の木に変わった
+    treeRecord = { route: t.route, number: pad4(t.number), responses: res.responses, photos: res.photos };
+    store.sent = res.photos; // 受付にある写真を正とする
+    saveStore();
+    if (res.responses.length) {
+      const d = new Date(res.responses[0].time);
+      const when = (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+      const more = res.responses.length > 1 ? '（同じ番号の回答が ' + res.responses.length + ' 件あります）' : '';
+      setMsg(info, 'この木は診断済みです（' + when + ' 送信）' + more, res.responses.length > 1 ? 'warn' : 'ok');
+      $('btnEdit').hidden = false;
+    } else {
+      setMsg(info, 'この木はまだ診断していません');
+    }
+    renderParts();
+  } catch (e) {
+    if (seq !== lookupSeq) return;
+    setMsg(info, 'この木の記録を確かめられませんでした（電波を確かめてください）', 'warn');
+  }
+}
+
+/** 最新の回答の修正用リンクを開く */
+function openEdit() {
+  if (!treeRecord || !treeRecord.responses.length) return;
+  const w = window.open(treeRecord.responses[0].editUrl, '_blank');
+  if (!w) { setMsg($('formMsg'), '別のタブを開けませんでした。ブラウザのポップアップの設定を確かめてください', 'err'); return; }
+  store.tree.formOpened = true;
+  saveStore();
+  showStatus();
+}
+
 // ───────── ② 診断フォームを開く ─────────
+let formArmed = false;
 function openForm() {
   const msg = $('formMsg');
   const t = checkTree(msg);
   if (!t) return;
+  if (treeRecord && treeRecord.responses.length && !formArmed) {
+    formArmed = true;
+    setMsg(msg, 'この番号はもう診断済みです。直すなら「この木の診断を直す」を使ってください。それでも新しく入力するなら、もう一度押してください', 'warn');
+    setTimeout(() => { formArmed = false; }, 6000);
+    return;
+  }
+  formArmed = false;
   const f = store.config.form;
   const date = $('date').value || todayString();
   const q = new URLSearchParams({ usp: 'pp_url' });
@@ -404,6 +459,7 @@ function nextTree() {
   store.sent = [];
   saveStore();
   showMain();
+  lookupTree();
   setMsg(msg, '');
   setMsg($('sendMsg'), '');
   setMsg($('formMsg'), '');
@@ -434,6 +490,7 @@ async function saveSettings() {
     store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form };
     saveStore();
     showMain();
+    lookupTree();
     setMsg($('setMsg'), '接続しました（' + cfg.title + '）', 'ok');
     showShare();
   } catch (e) {
@@ -530,11 +587,15 @@ $('number').onchange = () => { $('number').value = pad4(parseInt($('number').val
 $('route').onchange = treeChanged;
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
+$('btnEdit').onclick = openEdit;
+// フォームのタブから戻ってきたら、回答が増えていないか読み直す
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookupTree(); });
 $('btnSend').onclick = sendPhotos;
 $('btnNext').onclick = nextTree;
 
 // ───────── 起動 ─────────
 showMain();
+lookupTree();
 readSetupLink().then((used) => {
   if (used || store.config) return;
   openSettings();
