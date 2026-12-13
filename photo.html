@@ -41,6 +41,16 @@
   .step { display: inline-block; min-width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 11px; background: #1f5fa5; color: #fff; font-size: 13px; margin-right: 6px; }
   .done { color: #2b7a1e; font-size: 13px; margin-left: 6px; }
   .msg { font-size: 14px; margin-top: 8px; }
+  .jq { border-top: 1px solid #eee; padding: 8px 0; }
+  .jq .jt { font-size: 14px; color: #333; margin-bottom: 6px; }
+  .jh { font-size: 14px; font-weight: 600; color: #2c5f2d; margin: 12px 0 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { min-width: 44px; padding: 8px 10px; font-size: 15px; border-radius: 18px; border: 1px solid #aaa; background: #fff; }
+  .chip.on { background: #1f5fa5; color: #fff; border-color: #1f5fa5; }
+  .chip.on.bad { background: #b3261e; border-color: #b3261e; }
+  .jsel { font-size: 13px; color: #555; margin-top: 4px; }
+  .jsel.bad { color: #b3261e; font-weight: 600; }
+  .jq input.note { width: 100%; margin-top: 6px; font-size: 15px; padding: 7px; border: 1px solid #aaa; border-radius: 8px; }
   details.answers { margin: 0 0 8px; font-size: 14px; }
   details.answers summary { cursor: pointer; color: #1f5fa5; padding: 4px 0; }
   .ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 4px 0; border-top: 1px solid #f0f0f0; }
@@ -99,16 +109,28 @@
 
   <!-- ② 診断（フォーム） -->
   <section class="card">
-    <h2><span class="step">2</span>診断<span class="done" id="formDone" hidden>フォームを開きました</span></h2>
+    <h2><span class="step">2</span>判定<span class="done" id="formDone" hidden>送信済み</span></h2>
     <div class="msg" id="treeInfo" style="margin:0 0 8px"></div>
     <details class="answers" id="answers" hidden>
       <summary>送った診断の内容を見る</summary>
       <div id="answerList"></div>
     </details>
-    <button id="btnEdit" class="main" hidden style="margin-bottom:8px">この木の診断を直す（別のタブ）</button>
-    <button id="btnForm" class="sub">診断フォームを開く（別のタブ）</button>
-    <p class="hint">①の内容が入った状態でフォームが別のタブで開きます。送信したら、このタブに戻ってください。数本前の木を直すときは、①の番号をその木にすると「この木の診断を直す」が出ます。</p>
+    <button id="btnEdit" class="sub" hidden style="margin-bottom:8px">この木の診断をフォームで直す</button>
+    <div id="judge"></div>
+    <button id="btnFill" class="small" style="margin:10px 0">まだ選んでいない項目を「異常なし」にする</button>
+    <button id="btnSubmit" class="main">この内容で送信</button>
     <div class="msg" id="formMsg"></div>
+    <p class="hint">判定を選んで「この内容で送信」を押すと、診断フォームに送られます（フォームを開く必要はありません）。うまく送れないときは <a href="#" id="btnForm">フォームで確かめて送る</a>。</p>
+    <div id="formBox" hidden style="margin-top:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+        <span style="font-size:13px;color:#555">診断フォーム</span>
+        <span>
+          <a id="formTab" href="#" target="_blank" rel="noopener" style="font-size:13px;margin-right:10px">別のタブで開く</a>
+          <button id="btnFormClose" class="small">閉じる</button>
+        </span>
+      </div>
+      <iframe id="formFrame" title="診断フォーム" style="width:100%;height:5200px;border:1px solid #ddd;border-radius:8px;background:#fff"></iframe>
+    </div>
   </section>
 
   <!-- ③ 写真 -->
@@ -227,6 +249,9 @@ function readTree() {
 
 /** 路線名・番号を変えたら別の木なので、送った写真の記録とフォームの印を消す */
 function treeChanged() {
+  closeForm();
+  store.tree.answers = {};
+  renderJudge();
   store.sent = [];
   store.tree.formOpened = false;
   // 別の木になったので、樹種・直径は空にする（診断済みの木なら、送った値が入る）
@@ -281,6 +306,13 @@ async function lookupTree() {
       if (!$('species').value) $('species').value = get('樹種');
       if (!$('diameter').value) $('diameter').value = get('直径');
       readTree();
+      // 判定がまだ空なら、送った答えを入れる（直して送り直すときの下書き）
+      const a = store.tree.answers || (store.tree.answers = {});
+      if (!Object.keys(a).length) {
+        (res.answers || []).forEach((x) => { if ((store.config.items || []).some((it) => it.title === x.title) && x.value) a[x.title] = x.value; });
+        saveStore();
+        renderJudge();
+      }
     } else {
       setMsg(info, 'この木はまだ診断していません');
     }
@@ -327,29 +359,111 @@ function renderAnswers(answers) {
 /** 最新の回答の修正用リンクを開く */
 function openEdit() {
   if (!treeRecord || !treeRecord.responses.length) return;
-  const w = window.open(treeRecord.responses[0].editUrl, '_blank');
-  if (!w) { setMsg($('formMsg'), '別のタブを開けませんでした。ブラウザのポップアップの設定を確かめてください', 'err'); return; }
+  const url = treeRecord.responses[0].editUrl;
+  showFormInPage(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'embedded=true', url);
+}
+
+// ───────── 診断フォームをページの中に出す ─────────
+let frameLoads = 0;
+/** フォームをページの中（iframe）に出す。embedUrl はページ内用、tabUrl は「別のタブで開く」用 */
+function showFormInPage(embedUrl, tabUrl) {
+  frameLoads = 0;
+  $('formFrame').style.height = '5200px';
+  $('formFrame').src = embedUrl;
+  $('formTab').href = tabUrl;
+  $('formBox').hidden = false;
   store.tree.formOpened = true;
   saveStore();
   showStatus();
+  setMsg($('formMsg'), '');
+  $('formBox').scrollIntoView({ behavior: 'smooth' });
 }
 
-// ───────── ② 診断フォームを開く ─────────
-let formArmed = false;
-function openForm() {
-  const msg = $('formMsg');
-  const t = checkTree(msg);
-  if (!t) return;
-  if (treeRecord && treeRecord.responses.length && !formArmed) {
-    formArmed = true;
-    setMsg(msg, 'この番号はもう診断済みです。直すなら「この木の診断を直す」を使ってください。それでも新しく入力するなら、もう一度押してください', 'warn');
-    setTimeout(() => { formArmed = false; }, 6000);
-    return;
+function closeForm() {
+  $('formBox').hidden = true;
+  $('formFrame').src = 'about:blank';
+}
+
+// フォームの中で「送信」すると、iframe がもう一度読み込まれる → 送信できたとみなす
+$('formFrame').addEventListener('load', () => {
+  if ($('formBox').hidden || $('formFrame').src === 'about:blank') return;
+  frameLoads++;
+  if (frameLoads >= 2) {
+    $('formFrame').style.height = '420px'; // 送信後の画面は短い
+    setMsg($('formMsg'), '診断を送信しました。続けて③で写真を送ってください', 'ok');
+    setTimeout(lookupTree, 1500); // 送った内容を読み直す
   }
-  formArmed = false;
+});
+
+// ───────── ② 判定の入力 ─────────
+// store.tree.answers[項目名] = 選んだ答え／書いた文（端末に残すので、開き直しても続きから）
+const isBad = (v) => /^[②③④]/.test(v) || v === '要';
+const shortLabel = (c) => (/^[①②③④⑤]/.test(c) ? c[0] : c === '未判定' ? '未' : c);
+const noteOf = (title) => { const m = title.match(/^点検(\d+_\d+)_/); return m ? '異常の状況' + m[1] : null; };
+
+function renderJudge() {
+  const box = $('judge');
+  box.textContent = '';
+  const items = (store.config && store.config.items) || [];
+  const ans = store.tree.answers || (store.tree.answers = {});
+  const texts = {};
+  items.forEach((it) => { if (it.kind === 'text') texts[it.title] = it; });
+  const recommend = items.some((it) => it.kind === 'choice' && /詳細点検推奨/.test(ans[it.title] || ''));
+  items.forEach((it) => {
+    if (it.kind === 'header') {
+      const h = document.createElement('div'); h.className = 'jh'; h.textContent = it.title; box.appendChild(h); return;
+    }
+    if (it.kind !== 'choice') return; // 異常の状況は、対になる判定の下に出す
+    const wrap = document.createElement('div'); wrap.className = 'jq';
+    const t = document.createElement('div'); t.className = 'jt';
+    t.textContent = it.title.replace(/^点検\d+_\d+_/, '') + (it.required ? '' : '（任意）');
+    wrap.appendChild(t);
+    const chips = document.createElement('div'); chips.className = 'chips';
+    it.choices.forEach((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (ans[it.title] === c ? ' on' + (isBad(c) ? ' bad' : '') : '');
+      b.textContent = shortLabel(c);
+      b.title = c;
+      b.onclick = () => { $('formMsg').textContent = ''; (store.tree.answers || (store.tree.answers = {}))[it.title] = c; saveStore(); renderJudge(); };
+      chips.appendChild(b);
+    });
+    wrap.appendChild(chips);
+    const sel = document.createElement('div');
+    sel.className = 'jsel' + (isBad(ans[it.title] || '') ? ' bad' : '');
+    sel.textContent = ans[it.title] || '（まだ選んでいません）';
+    if (it.title === '詳細点検の要否' && recommend && ans[it.title] !== '要') sel.textContent += '　※「詳細点検推奨」の項目があります';
+    wrap.appendChild(sel);
+    const nt = noteOf(it.title);
+    if (nt && texts[nt] && (isBad(ans[it.title] || '') || ans[nt])) {
+      const inp = document.createElement('input');
+      inp.className = 'note';
+      inp.placeholder = '異常の状況（位置・大きさなど）';
+      inp.value = ans[nt] || '';
+      inp.onchange = () => { (store.tree.answers || (store.tree.answers = {}))[nt] = inp.value.trim(); saveStore(); };
+      wrap.appendChild(inp);
+    }
+    box.appendChild(wrap);
+  });
+}
+
+/** まだ選んでいない判定を「①…」（異常なし）に、詳細点検の要否を「不要」にする */
+function fillNormal() {
+  const ans = store.tree.answers || (store.tree.answers = {});
+  (store.config.items || []).forEach((it) => {
+    if (it.kind !== 'choice' || ans[it.title]) return;
+    const first = it.choices.find((c) => /^①/.test(c)) || (it.choices.indexOf('不要') >= 0 ? '不要' : null);
+    if (first) ans[it.title] = first;
+  });
+  saveStore();
+  renderJudge();
+}
+
+/** 送る内容（事前入力の形）を作る。足りない必須項目があれば missing に入れる */
+function buildParams(t) {
   const f = store.config.form;
   const date = $('date').value || todayString();
-  const q = new URLSearchParams({ usp: 'pp_url' });
+  const q = new URLSearchParams();
   q.set(f.entries.route, t.route);
   q.set(f.entries.number, pad4(t.number));
   if (f.dateSplit) {
@@ -363,13 +477,75 @@ function openForm() {
   if (store.inspector) q.set(f.entries.inspector, store.inspector);
   if (t.species && f.entries.species) q.set(f.entries.species, t.species);
   if (t.diameter && f.entries.diameter) q.set(f.entries.diameter, t.diameter);
+  const ans = store.tree.answers || {};
+  const missing = [];
+  (store.config.items || []).forEach((it) => {
+    if (!it.entry) return;
+    const v = ans[it.title];
+    if (v) q.set(it.entry, v);
+    else if (it.kind === 'choice' && it.required) missing.push(it.title.replace(/^点検\d+_\d+_/, ''));
+  });
+  if (!store.inspector) missing.push('点検者');
+  return { q, missing };
+}
 
-  const w = window.open(f.base + '?' + q.toString(), '_blank');
-  if (!w) { setMsg(msg, '別のタブを開けませんでした。ブラウザのポップアップの設定を確かめてください', 'err'); return; }
-  store.tree.formOpened = true;
-  saveStore();
-  showStatus();
-  setMsg(msg, '');
+// ───────── 送信（フォームを開かずに、フォームへ直接送る） ─────────
+let submitArmed = false;
+async function submitDirect() {
+  const msg = $('formMsg');
+  const t = checkTree(msg);
+  if (!t) return;
+  const { q, missing } = buildParams(t);
+  if (missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + missing.join('、'), 'err'); return; }
+  if (treeRecord && treeRecord.responses.length && !submitArmed) {
+    submitArmed = true;
+    setMsg(msg, 'この番号はもう送信済みです。もう一度押すと、新しい回答として送ります（新しいほうが使われます）', 'warn');
+    setTimeout(() => { submitArmed = false; }, 6000);
+    return;
+  }
+  submitArmed = false;
+  $('btnSubmit').disabled = true;
+  setMsg(msg, '送信しています…');
+  const started = Date.now();
+  try {
+    // Google フォームの送信先（formResponse）に送る。返事は読めない（no-cors）ので、あとで回答シートを見て確かめる
+    await fetch(store.config.form.base.replace(/\/viewform$/, '/formResponse'), { method: 'POST', mode: 'no-cors', body: q });
+  } catch (e) {
+    $('btnSubmit').disabled = false;
+    setMsg(msg, '送れませんでした（電波を確かめてください）', 'err');
+    return;
+  }
+  // 回答シートに届いたかを確かめる（最大20秒）
+  let ok = false;
+  for (let i = 0; i < 8 && !ok; i++) {
+    await new Promise((r) => setTimeout(r, 2500));
+    try {
+      const res = await callGas({ action: 'tree', route: t.route, number: pad4(t.number) });
+      if (res.latestTime && res.latestTime >= started - 60000) ok = true;
+    } catch (e) { /* もう一度 */ }
+  }
+  $('btnSubmit').disabled = false;
+  if (ok) {
+    store.tree.formOpened = true;
+    saveStore();
+    showStatus();
+    setMsg(msg, '送信しました。続けて③で写真を送ってください', 'ok');
+    lookupTree();
+  } else {
+    setMsg(msg, '送信を確かめられませんでした。「フォームで確かめて送る」から送ってください', 'err');
+  }
+}
+
+// ───────── フォームで確かめて送る（ページの中にフォームを出す） ─────────
+function openForm(ev) {
+  if (ev) ev.preventDefault();
+  const msg = $('formMsg');
+  const t = checkTree(msg);
+  if (!t) return;
+  const { q } = buildParams(t);
+  q.set('usp', 'pp_url');
+  const url = store.config.form.base + '?' + q.toString();
+  showFormInPage(url + '&embedded=true', url);
 }
 
 // ───────── ③ 写真 ─────────
@@ -546,7 +722,7 @@ function nextTree() {
   const msg = $('nextMsg');
   const unsent = Object.keys(picked).reduce((n, k) => n + picked[k].length, 0);
   const warn = [];
-  if (!store.tree.formOpened) warn.push('診断フォームを開いていません');
+  if (!store.tree.formOpened) warn.push('判定をまだ送信していません');
   if (unsent) warn.push('送っていない写真が ' + unsent + ' 枚あります');
   if (warn.length && !nextArmed) {
     // 確認ダイアログを使わず、2回押しで進む
@@ -558,9 +734,10 @@ function nextTree() {
   nextArmed = false;
   Object.keys(picked).forEach((k) => { picked[k].forEach((p) => URL.revokeObjectURL(p.preview)); picked[k] = []; });
   const t = readTree();
-  store.tree = { route: t.route, number: (parseInt(t.number, 10) || 0) + 1, species: '', diameter: '', formOpened: false };
+  store.tree = { route: t.route, number: (parseInt(t.number, 10) || 0) + 1, species: '', diameter: '', formOpened: false, answers: {} };
   store.sent = [];
   saveStore();
+  closeForm();
   showMain();
   lookupTree();
   setMsg(msg, '');
@@ -590,7 +767,7 @@ async function saveSettings() {
   setMsg($('setMsg'), '接続しています…');
   try {
     const cfg = await callGas({ action: 'config' });
-    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form };
+    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form, items: cfg.items || [] };
     saveStore();
     showMain();
     lookupTree();
@@ -677,6 +854,7 @@ function showMain() {
   $('date').value = todayString(); // 点検日は開いた日（変えたいときは手で直す）
   showStatus();
   renderParts();
+  renderJudge();
 }
 
 // ───────── ボタン ─────────
@@ -690,7 +868,10 @@ $('number').onchange = () => { $('number').value = pad4(parseInt($('number').val
 $('route').onchange = treeChanged;
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
+$('btnSubmit').onclick = submitDirect;
+$('btnFill').onclick = fillNormal;
 $('btnEdit').onclick = openEdit;
+$('btnFormClose').onclick = closeForm;
 // フォームのタブから戻ってきたら、回答が増えていないか読み直す
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookupTree(); });
 $('btnSend').onclick = sendPhotos;
