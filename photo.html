@@ -39,6 +39,12 @@
   .step { display: inline-block; min-width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 11px; background: #1f5fa5; color: #fff; font-size: 13px; margin-right: 6px; }
   .done { color: #2b7a1e; font-size: 13px; margin-left: 6px; }
   .msg { font-size: 14px; margin-top: 8px; }
+  details.answers { margin: 0 0 8px; font-size: 14px; }
+  details.answers summary { cursor: pointer; color: #1f5fa5; padding: 4px 0; }
+  .ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 4px 0; border-top: 1px solid #f0f0f0; }
+  .ans .q { color: #555; }
+  .ans.hl .a { color: #b3261e; font-weight: 600; }
+  .ans .note { grid-column: 1 / 3; color: #444; font-size: 13px; }
   .ok { color: #2b7a1e; } .warn { color: #a36200; } .err { color: #b3261e; }
   .hint { font-size: 12px; color: #666; margin: 6px 0 0; }
   footer { text-align: center; font-size: 11px; color: #888; padding: 16px 0 24px; }
@@ -93,6 +99,10 @@
   <section class="card">
     <h2><span class="step">2</span>診断<span class="done" id="formDone" hidden>フォームを開きました</span></h2>
     <div class="msg" id="treeInfo" style="margin:0 0 8px"></div>
+    <details class="answers" id="answers" hidden>
+      <summary>送った診断の内容を見る</summary>
+      <div id="answerList"></div>
+    </details>
     <button id="btnEdit" class="main" hidden style="margin-bottom:8px">この木の診断を直す（別のタブ）</button>
     <button id="btnForm" class="sub">診断フォームを開く（別のタブ）</button>
     <p class="hint">①の内容が入った状態でフォームが別のタブで開きます。送信したら、このタブに戻ってください。数本前の木を直すときは、①の番号をその木にすると「この木の診断を直す」が出ます。</p>
@@ -208,6 +218,7 @@ async function lookupTree() {
   const t = store.tree;
   treeRecord = null;
   $('btnEdit').hidden = true;
+  $('answers').hidden = true;
   if (!store.config || !t.route) { setMsg(info, ''); return; }
   const seq = ++lookupSeq;
   setMsg(info, 'この木の記録を確かめています…');
@@ -223,6 +234,12 @@ async function lookupTree() {
       const more = res.responses.length > 1 ? '（同じ番号の回答が ' + res.responses.length + ' 件あります）' : '';
       setMsg(info, 'この木は診断済みです（' + when + ' 送信）' + more, res.responses.length > 1 ? 'warn' : 'ok');
       $('btnEdit').hidden = false;
+      renderAnswers(res.answers || []);
+      // ①の樹種・直径が空なら、送った回答の値を入れる
+      const get = (pre) => ((res.answers || []).find((a) => a.title.indexOf(pre) === 0) || {}).value || '';
+      if (!$('species').value) $('species').value = get('樹種');
+      if (!$('diameter').value) $('diameter').value = get('直径');
+      readTree();
     } else {
       setMsg(info, 'この木はまだ診断していません');
     }
@@ -231,6 +248,39 @@ async function lookupTree() {
     if (seq !== lookupSeq) return;
     setMsg(info, 'この木の記録を確かめられませんでした（電波を確かめてください）', 'warn');
   }
+}
+
+/** 送った診断の内容を表示する。異常のある判定（②〜④）は赤で目立たせ、異常の状況をその下に出す */
+function renderAnswers(answers) {
+  const box = $('answerList');
+  box.textContent = '';
+  const notes = {};
+  answers.forEach((a) => { const m = a.title.match(/^異常の状況(\d+_\d+)$/); if (m && a.value) notes[m[1]] = a.value; });
+  let abnormal = 0;
+  answers.forEach((a) => {
+    if (/^異常の状況/.test(a.title)) return; // 判定の下にまとめて出す
+    const row = document.createElement('div');
+    row.className = 'ans';
+    const q = document.createElement('div');
+    q.className = 'q';
+    q.textContent = a.title.replace(/^点検\d+_\d+_/, '');
+    const v = document.createElement('div');
+    v.className = 'a';
+    v.textContent = a.value || '―';
+    row.append(q, v);
+    const m = a.title.match(/^点検(\d+_\d+)_/);
+    const bad = /^[②③④]/.test(a.value) || (a.title === '詳細点検の要否' && a.value === '要');
+    if (bad) { row.classList.add('hl'); abnormal++; }
+    if (m && notes[m[1]]) {
+      const n = document.createElement('div');
+      n.className = 'note';
+      n.textContent = '異常の状況：' + notes[m[1]];
+      row.appendChild(n);
+    }
+    box.appendChild(row);
+  });
+  $('answers').querySelector('summary').textContent = '送った診断の内容を見る（異常 ' + abnormal + ' 項目）';
+  $('answers').hidden = false;
 }
 
 /** 最新の回答の修正用リンクを開く */
