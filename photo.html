@@ -229,6 +229,9 @@ function readTree() {
 function treeChanged() {
   store.sent = [];
   store.tree.formOpened = false;
+  // 別の木になったので、樹種・直径は空にする（診断済みの木なら、送った値が入る）
+  $('species').value = '';
+  $('diameter').value = '';
   readTree();
   showStatus();
   renderParts();
@@ -268,6 +271,10 @@ async function lookupTree() {
       const more = res.responses.length > 1 ? '（同じ番号の回答が ' + res.responses.length + ' 件あります）' : '';
       setMsg(info, 'この木は診断済みです（' + when + ' 送信）' + more, res.responses.length > 1 ? 'warn' : 'ok');
       $('btnEdit').hidden = false;
+      if (!res.answers) {
+        // 受付（GAS）が古い版のままだと、診断の内容が返ってこない
+        setMsg(info, $('treeInfo').textContent + '。診断の内容を出すには、写真受付を「新バージョン」でデプロイし直してください', 'warn');
+      }
       renderAnswers(res.answers || []);
       // ①の樹種・直径が空なら、送った回答の値を入れる
       const get = (pre) => ((res.answers || []).find((a) => a.title.indexOf(pre) === 0) || {}).value || '';
