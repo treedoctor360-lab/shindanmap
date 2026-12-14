@@ -120,9 +120,8 @@
     <button id="btnEdit" class="sub" hidden style="margin-bottom:8px">この木の診断をフォームで直す</button>
     <div id="judge"></div>
     <button id="btnFill" class="small" style="margin:10px 0">まだ選んでいない項目を「異常なし」にする</button>
-    <button id="btnSubmit" class="main">この内容で送信</button>
     <div class="msg" id="formMsg"></div>
-    <p class="hint">判定を選んで「この内容で送信」を押すと、診断フォームに送られます（フォームを開く必要はありません）。うまく送れないときは <a href="#" id="btnForm">フォームで確かめて送る</a>。</p>
+    <p class="hint">判定と③の写真は、下の「判定と写真を送信」でまとめて送ります（フォームを開く必要はありません）。判定がうまく送れないときは <a href="#" id="btnForm">フォームで確かめて送る</a>。</p>
     <div id="formBox" hidden style="margin-top:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
         <span style="font-size:13px;color:#555">診断フォーム</span>
@@ -139,12 +138,13 @@
   <section class="card">
     <h2><span class="step">3</span>写真</h2>
     <div id="parts"></div>
-    <button id="btnSend" class="sub" style="margin-top:8px">選んだ写真を送る</button>
     <div class="msg" id="sendMsg"></div>
-    <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真はこの端末で縮小（長い辺 1600px）してから送ります。診断の前でも後でも、何回でも送れます。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
+    <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真はこの端末で縮小（長い辺 1600px）してから送ります。あとから撮り足して、もう一度「判定と写真を送信」を押してもかまいません（送った判定を変えていなければ、写真だけが送られます）。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
   </section>
 
-  <button id="btnNext" class="main">次の木へ</button>
+  <button id="btnAll" class="main" style="margin-bottom:6px">判定と写真を送信</button>
+  <div class="msg" id="allMsg" style="margin-bottom:12px"></div>
+  <button id="btnNext" class="sub">次の木へ</button>
   <div class="msg" id="nextMsg"></div>
 </main>
 
@@ -253,6 +253,7 @@ function readTree() {
 function treeChanged() {
   closeForm();
   store.tree.answers = {};
+  store.tree.sentSig = '';
   renderJudge();
   store.sent = [];
   store.tree.formOpened = false;
@@ -312,6 +313,7 @@ async function lookupTree() {
       const a = store.tree.answers || (store.tree.answers = {});
       if (!Object.keys(a).length) {
         (res.answers || []).forEach((x) => { if ((store.config.items || []).some((it) => it.title === x.title) && x.value) a[x.title] = x.value; });
+        store.tree.sentSig = judgeSig();
         saveStore();
         renderJudge();
       }
@@ -392,7 +394,8 @@ $('formFrame').addEventListener('load', () => {
   frameLoads++;
   if (frameLoads >= 2) {
     $('formFrame').style.height = '420px'; // 送信後の画面は短い
-    setMsg($('formMsg'), '診断を送信しました。続けて③で写真を送ってください', 'ok');
+    store.tree.sentSig = judgeSig(); saveStore();
+    setMsg($('formMsg'), '診断を送信しました。写真は下の「判定と写真を送信」で送ってください', 'ok');
     setTimeout(lookupTree, 1500); // 送った内容を読み直す
   }
 });
@@ -497,32 +500,22 @@ function buildParams(t) {
   return { q, missing };
 }
 
-// ───────── 送信（フォームを開かずに、フォームへ直接送る） ─────────
-let submitArmed = false;
-async function submitDirect() {
-  const msg = $('formMsg');
-  const t = checkTree(msg);
-  if (!t) return;
-  if (!(store.config.items || []).length) { setMsg(msg, '判定の項目が読み込まれていません（「設定」→「保存」で接続し直してください）', 'err'); return; }
-  const { q, missing } = buildParams(t);
-  if (missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + missing.join('、'), 'err'); return; }
-  if (treeRecord && treeRecord.responses.length && !submitArmed) {
-    submitArmed = true;
-    setMsg(msg, 'この番号はもう送信済みです。もう一度押すと、新しい回答として送ります（新しいほうが使われます）', 'warn');
-    setTimeout(() => { submitArmed = false; }, 6000);
-    return;
-  }
-  submitArmed = false;
-  $('btnSubmit').disabled = true;
-  setMsg(msg, '送信しています…');
+/** 送る判定の中身を1つの文字列にする。送ったときと同じなら、判定は送り直さない */
+function judgeSig() {
+  const t = store.tree;
+  return JSON.stringify([t.answers || {}, t.species || '', t.diameter || '', $('date').value || '', store.inspector || '']);
+}
+
+// ───────── 判定の送信（フォームを開かずに、フォームへ直接送る） ─────────
+/** 成功したら true。msg に経過を出す */
+async function submitDirect(msg, t, q) {
+  setMsg(msg, '判定を送信しています…');
   const started = Date.now();
   try {
     // Google フォームの送信先（formResponse）に送る。返事は読めない（no-cors）ので、あとで回答シートを見て確かめる
     await fetch(store.config.form.base.replace(/\/viewform$/, '/formResponse'), { method: 'POST', mode: 'no-cors', body: q });
   } catch (e) {
-    $('btnSubmit').disabled = false;
-    setMsg(msg, '送れませんでした（電波を確かめてください）', 'err');
-    return;
+    return false;
   }
   // 回答シートに届いたかを確かめる（最大20秒）
   let ok = false;
@@ -533,16 +526,13 @@ async function submitDirect() {
       if (res.latestTime && res.latestTime >= started - 60000) ok = true;
     } catch (e) { /* もう一度 */ }
   }
-  $('btnSubmit').disabled = false;
   if (ok) {
     store.tree.formOpened = true;
+    store.tree.sentSig = judgeSig();
     saveStore();
     showStatus();
-    setMsg(msg, '送信しました。続けて③で写真を送ってください', 'ok');
-    lookupTree();
-  } else {
-    setMsg(msg, '送信を確かめられませんでした。「フォームで確かめて送る」から送ってください', 'err');
   }
+  return ok;
 }
 
 // ───────── フォームで確かめて送る（ページの中にフォームを出す） ─────────
@@ -682,17 +672,11 @@ async function resizeToBase64(file) {
 
 let sending = false;
 
-async function sendPhotos() {
-  if (sending) return;
-  const msg = $('sendMsg');
-  const t = checkTree(msg);
-  if (!t) return;
+/** 選んだ写真を送る。{done, failed} を返す */
+async function sendPhotos(msg, t) {
   const parts = store.config.parts;
-  const total = parts.reduce((n, p) => n + picked[p].length, 0);
-  if (!total) { setMsg(msg, '送る写真がありません。部位ごとに「撮る」か「選ぶ」で写真を入れてください', 'warn'); return; }
-
+  const total = pickedCount();
   sending = true;
-  $('btnSend').disabled = true;
   let done = 0, failed = 0;
   for (const part of parts) {
     const list = picked[part];
@@ -700,7 +684,7 @@ async function sendPhotos() {
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       p.status = '送信中'; renderParts();
-      setMsg(msg, '送信中… ' + (done + failed + 1) + ' / ' + total);
+      setMsg(msg, '写真を送信中… ' + (done + failed + 1) + ' / ' + total);
       try {
         const data = await resizeToBase64(p.file);
         const small = await makeThumb(p.file);
@@ -720,9 +704,62 @@ async function sendPhotos() {
     }
   }
   sending = false;
-  $('btnSend').disabled = false;
-  if (failed) setMsg(msg, done + ' 枚送りました。' + failed + ' 枚送れませんでした。電波のよい所で、もう一度「選んだ写真を送る」を押してください', 'err');
-  else setMsg(msg, done + ' 枚送りました', 'ok');
+  return { done, failed };
+}
+
+const pickedCount = () => store.config.parts.reduce((n, p) => n + picked[p].length, 0);
+
+// ───────── 判定と写真をまとめて送る ─────────
+let allArmed = false;
+async function sendAll() {
+  if (sending) return;
+  const msg = $('allMsg');
+  const t = checkTree(msg);
+  if (!t) return;
+  const needForm = judgeSig() !== store.tree.sentSig;
+  const nPhotos = pickedCount();
+  const hasSentPhotos = store.sent.length > 0 || (treeRecord && (treeRecord.photos || []).length > 0);
+
+  if (!needForm && !nPhotos) {
+    setMsg(msg, hasSentPhotos ? '判定も写真も送信済みです。「次の木へ」に進んでください' : '判定は送信済みです。写真を入れてから押してください', hasSentPhotos ? 'ok' : 'warn');
+    return;
+  }
+  let q = null;
+  if (needForm) {
+    if (!(store.config.items || []).length) { setMsg(msg, '判定の項目が読み込まれていません（「設定」→「保存」で接続し直してください）', 'err'); return; }
+    const r = buildParams(t);
+    if (r.missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + r.missing.join('、'), 'err'); return; }
+    q = r.q;
+  }
+  // 確かめること（2回押しで進む）
+  const warns = [];
+  if (needForm && treeRecord && treeRecord.responses.length) warns.push('この番号の判定は送信済みです。新しい回答として送り直します（新しいほうが使われます）');
+  if (!nPhotos && !hasSentPhotos) warns.push('写真がまだありません。写真なしで判定だけ送ります');
+  if (warns.length && !allArmed) {
+    allArmed = true;
+    setMsg(msg, warns.join('。') + '。よければ、もう一度押してください', 'warn');
+    setTimeout(() => { allArmed = false; }, 8000);
+    return;
+  }
+  allArmed = false;
+  $('btnAll').disabled = true;
+  sending = true;
+  const result = [];
+  let bad = false;
+  if (needForm) {
+    const ok = await submitDirect(msg, t, q);
+    if (ok) result.push('判定を送信しました');
+    else { result.push('判定を送れませんでした（電波を確かめるか、②の「フォームで確かめて送る」から）'); bad = true; }
+  }
+  if (nPhotos) {
+    const r = await sendPhotos(msg, t);
+    if (r.done) result.push('写真 ' + r.done + ' 枚を送りました');
+    if (r.failed) { result.push('写真 ' + r.failed + ' 枚が送れませんでした（電波のよい所で、もう一度押してください）'); bad = true; }
+  }
+  sending = false;
+  $('btnAll').disabled = false;
+  setMsg(msg, result.join('。'), bad ? 'err' : 'ok');
+  lookupTree();
 }
 
 // ───────── 次の木へ ─────────
@@ -752,6 +789,7 @@ function nextTree() {
   setMsg(msg, '');
   setMsg($('sendMsg'), '');
   setMsg($('formMsg'), '');
+  setMsg($('allMsg'), '');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -877,13 +915,12 @@ $('number').onchange = () => { $('number').value = pad4(parseInt($('number').val
 $('route').onchange = treeChanged;
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
-$('btnSubmit').onclick = submitDirect;
+$('btnAll').onclick = sendAll;
 $('btnFill').onclick = fillNormal;
 $('btnEdit').onclick = openEdit;
 $('btnFormClose').onclick = closeForm;
 // フォームのタブから戻ってきたら、回答が増えていないか読み直す
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookupTree(); });
-$('btnSend').onclick = sendPhotos;
 $('btnNext').onclick = nextTree;
 
 // ───────── 起動 ─────────
