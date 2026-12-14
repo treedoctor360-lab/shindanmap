@@ -44,8 +44,10 @@
   .jq { border-top: 1px solid #eee; padding: 8px 0; }
   .jq .jt { font-size: 14px; color: #333; margin-bottom: 6px; }
   .jh { font-size: 14px; font-weight: 600; color: #2c5f2d; margin: 12px 0 2px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { min-width: 44px; padding: 8px 10px; font-size: 15px; border-radius: 18px; border: 1px solid #aaa; background: #fff; }
+  .chips { display: flex; flex-direction: column; gap: 4px; }
+  .chip { text-align: left; padding: 6px 10px; font-size: 14px; line-height: 1.35; border-radius: 8px; border: 1px solid #bbb; background: #fff; color: #222; }
+  .chip.short { display: inline-block; }
+  .chips.row { flex-direction: row; flex-wrap: wrap; }
   .chip.on { background: #1f5fa5; color: #fff; border-color: #1f5fa5; }
   .chip.on.bad { background: #b3261e; border-color: #b3261e; }
   .jsel { font-size: 13px; color: #555; margin-top: 4px; }
@@ -398,7 +400,6 @@ $('formFrame').addEventListener('load', () => {
 // ───────── ② 判定の入力 ─────────
 // store.tree.answers[項目名] = 選んだ答え／書いた文（端末に残すので、開き直しても続きから）
 const isBad = (v) => /^[②③④]/.test(v) || v === '要';
-const shortLabel = (c) => (/^[①②③④⑤]/.test(c) ? c[0] : c === '未判定' ? '未' : c);
 const noteOf = (title) => { const m = title.match(/^点検(\d+_\d+)_/); return m ? '異常の状況' + m[1] : null; };
 
 function renderJudge() {
@@ -424,12 +425,13 @@ function renderJudge() {
     const t = document.createElement('div'); t.className = 'jt';
     t.textContent = it.title.replace(/^点検\d+_\d+_/, '') + (it.required ? '' : '（任意）');
     wrap.appendChild(t);
-    const chips = document.createElement('div'); chips.className = 'chips';
+    const chips = document.createElement('div');
+    chips.className = 'chips' + (it.choices.every((c) => c.length <= 4) ? ' row' : '');
     it.choices.forEach((c) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip' + (ans[it.title] === c ? ' on' + (isBad(c) ? ' bad' : '') : '');
-      b.textContent = shortLabel(c);
+      b.textContent = c; // 判定の内容が読めるように、選択肢の文をそのまま出す
       b.title = c;
       b.onclick = () => { $('formMsg').textContent = ''; (store.tree.answers || (store.tree.answers = {}))[it.title] = c; saveStore(); renderJudge(); };
       chips.appendChild(b);
@@ -437,9 +439,9 @@ function renderJudge() {
     wrap.appendChild(chips);
     const sel = document.createElement('div');
     sel.className = 'jsel' + (isBad(ans[it.title] || '') ? ' bad' : '');
-    sel.textContent = ans[it.title] || '（まだ選んでいません）';
-    if (it.title === '詳細点検の要否' && recommend && ans[it.title] !== '要') sel.textContent += '　※「詳細点検推奨」の項目があります';
-    wrap.appendChild(sel);
+    sel.textContent = ans[it.title] ? '' : '（まだ選んでいません）';
+    if (it.title === '詳細点検の要否' && recommend && ans[it.title] !== '要') { sel.textContent += '※「詳細点検推奨」の項目があります'; sel.className = 'jsel bad'; }
+    if (sel.textContent) wrap.appendChild(sel);
     const nt = noteOf(it.title);
     if (nt && texts[nt] && (isBad(ans[it.title] || '') || ans[nt])) {
       const inp = document.createElement('input');
