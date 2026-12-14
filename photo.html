@@ -496,8 +496,13 @@ function buildParams(t) {
     if (v) q.set(it.entry, v);
     else if (it.kind === 'choice' && it.required) missing.push(it.title.replace(/^点検\d+_\d+_/, ''));
   });
-  if (!store.inspector) missing.push('点検者');
-  return { q, missing };
+  // フォームの必須の欄（ページで確かめる。フォームに断られても、ページには理由が届かないため）
+  const basic = [];
+  if (!t.species) basic.push('樹種');
+  if (!t.diameter) basic.push('直径');
+  else if (!/^[1-9][0-9]*$/.test(String(t.diameter))) basic.push('直径（整数で）');
+  if (!store.inspector) basic.push('点検者');
+  return { q, missing: basic.concat(missing) };
 }
 
 /** 送る判定の中身を1つの文字列にする。送ったときと同じなら、判定は送り直さない */
@@ -728,7 +733,7 @@ async function sendAll() {
   if (needForm) {
     if (!(store.config.items || []).length) { setMsg(msg, '判定の項目が読み込まれていません（「設定」→「保存」で接続し直してください）', 'err'); return; }
     const r = buildParams(t);
-    if (r.missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + r.missing.join('、'), 'err'); return; }
+    if (r.missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + r.missing.join('、') + '。入れてから、もう一度押してください', 'err'); return; }
     q = r.q;
   }
   // 確かめること（2回押しで進む）
@@ -749,7 +754,7 @@ async function sendAll() {
   if (needForm) {
     const ok = await submitDirect(msg, t, q);
     if (ok) result.push('判定を送信しました');
-    else { result.push('判定を送れませんでした（電波を確かめるか、②の「フォームで確かめて送る」から）'); bad = true; }
+    else { result.push('判定が回答シートに届きませんでした。電波を確かめて、もう一度押してください。続くときは②の「フォームで確かめて送る」で送ると、足りない項目がフォームに表示されます'); bad = true; }
   }
   if (nPhotos) {
     const r = await sendPhotos(msg, t);
