@@ -54,6 +54,11 @@
   .jsel.bad { color: #b3261e; font-weight: 600; }
   .jq input.note { width: 100%; margin-top: 6px; font-size: 15px; padding: 7px; border: 1px solid #aaa; border-radius: 8px; }
   details.answers { margin: 0 0 8px; font-size: 14px; }
+  .lrow { display: block; width: 100%; text-align: left; border: 1px solid #ddd; border-radius: 8px; background: #fff; padding: 8px 10px; margin-bottom: 6px; font-size: 14px; line-height: 1.45; color: #222; }
+  .lrow.cur { border-color: #1f5fa5; background: #eef4fb; }
+  .lrow b { font-size: 15px; margin-right: 6px; }
+  .lrow .bad { color: #b3261e; font-weight: 600; }
+  .lrow .sub2 { color: #555; font-size: 13px; }
   details.answers summary { cursor: pointer; color: #1f5fa5; padding: 4px 0; }
   .ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 4px 0; border-top: 1px solid #f0f0f0; }
   .ans .q { color: #555; }
@@ -107,6 +112,12 @@
       <label class="f">点検日<input id="date" type="date"></label>
     </div>
     <label class="f">点検者<input id="inspector" placeholder="姓・姓"></label>
+    <button id="btnList" class="small" style="margin-top:12px">この路線の一覧を見る</button>
+    <div id="listBox" hidden style="margin-top:8px">
+      <div class="msg" id="listMsg"></div>
+      <div id="listBody"></div>
+      <p class="hint">行を押すと、その木を開きます。赤は異常のある項目、写真の「0」は未送信の部位です。</p>
+    </div>
   </section>
 
   <!-- ② 診断（フォーム） -->
@@ -714,6 +725,55 @@ async function sendPhotos(msg, t) {
 
 const pickedCount = () => store.config.parts.reduce((n, p) => n + picked[p].length, 0);
 
+// ───────── この路線の一覧 ─────────
+async function loadList() {
+  const msg = $('listMsg'), body = $('listBody');
+  const route = $('route').value;
+  if (!route) { setMsg(msg, '路線名を選んでください', 'warn'); body.textContent = ''; return; }
+  setMsg(msg, '読み込み中…');
+  let res;
+  try { res = await callGas({ action: 'list', route }); }
+  catch (e) { setMsg(msg, '読み込めませんでした（電波を確かめてください）', 'err'); return; }
+  if (!res.ok || !res.list) { setMsg(msg, res.error || '受付（GAS）が古い版のようです。新しい版にしてデプロイし直してください', 'err'); return; }
+  body.textContent = '';
+  const parts = store.config.parts || [];
+  const sentN = res.list.filter((t) => t.sent).length;
+  setMsg(msg, route + '：診断済み ' + sentN + ' 本' + (res.list.length > sentN ? '（写真だけ ' + (res.list.length - sentN) + ' 本）' : ''), 'ok');
+  if (!res.list.length) { setMsg(msg, 'この路線はまだ何も送っていません'); return; }
+  const cur = pad4(parseInt($('number').value, 10) || 0);
+  res.list.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lrow' + (t.number === cur ? ' cur' : '');
+    const add = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; b.appendChild(e); return e; };
+    add('b', t.number);
+    add('span', t.sent ? [t.species, t.diameter ? t.diameter + 'cm' : '', t.date].filter(Boolean).join('　') : '判定はまだ送っていません', t.sent ? '' : 'bad');
+    b.appendChild(document.createElement('br'));
+    if (t.sent) {
+      if (t.bad.length) add('span', '異常：' + t.bad.join('、'), 'bad'); else add('span', '異常なし');
+      if (t.detail) add('span', '　詳細点検：' + t.detail, t.detail === '要' ? 'bad' : '');
+      if (t.sent > 1) add('span', '　（送信 ' + t.sent + ' 回）', 'sub2');
+      b.appendChild(document.createElement('br'));
+    }
+    const ph = add('span', '写真：', 'sub2');
+    parts.forEach((p, i) => {
+      const n = t.photos[p] || 0;
+      if (i) ph.appendChild(document.createTextNode('・'));
+      const e = document.createElement('span');
+      e.textContent = p + n;
+      if (!n) e.className = 'bad';
+      ph.appendChild(e);
+    });
+    b.onclick = () => {
+      $('number').value = t.number;
+      treeChanged();
+      $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    body.appendChild(b);
+  });
+}
+
 // ───────── 判定と写真をまとめて送る ─────────
 let allArmed = false;
 async function sendAll() {
@@ -917,7 +977,12 @@ $('btnCopyLink').onclick = copyLink;
 $('btnMinus').onclick = () => { $('number').value = pad4(Math.max(1, (parseInt($('number').value, 10) || 1) - 1)); treeChanged(); };
 $('btnPlus').onclick = () => { $('number').value = pad4((parseInt($('number').value, 10) || 0) + 1); treeChanged(); };
 $('number').onchange = () => { $('number').value = pad4(parseInt($('number').value, 10) || 1); treeChanged(); };
-$('route').onchange = treeChanged;
+$('route').onchange = () => { treeChanged(); if (!$('listBox').hidden) loadList(); };
+$('btnList').onclick = () => {
+  if (!$('listBox').hidden) { $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る'; return; }
+  $('listBox').hidden = false; $('btnList').textContent = '一覧を閉じる';
+  loadList();
+};
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
 $('btnAll').onclick = sendAll;
