@@ -429,12 +429,32 @@ function renderJudge() {
   const ans = store.tree.answers || (store.tree.answers = {});
   const texts = {};
   items.forEach((it) => { if (it.kind === 'text') texts[it.title] = it; });
+  const paired = {}; // 判定と対になっている記述欄
+  items.forEach((it) => { const n = it.kind === 'choice' && noteOf(it.title); if (n && texts[n]) paired[n] = true; });
+  // 記述欄（入れた文は、その木の答えとして端末に残す）
+  const noteInput = (title, ph) => {
+    const inp = document.createElement('input');
+    inp.className = 'note';
+    inp.placeholder = ph;
+    inp.value = ans[title] || '';
+    inp.oninput = () => { (store.tree.answers || (store.tree.answers = {}))[title] = inp.value.trim(); saveStore(); };
+    return inp;
+  };
   const recommend = items.some((it) => it.kind === 'choice' && /詳細点検推奨/.test(ans[it.title] || ''));
   items.forEach((it) => {
     if (it.kind === 'header') {
       const h = document.createElement('div'); h.className = 'jh'; h.textContent = it.title; box.appendChild(h); return;
     }
-    if (it.kind !== 'choice') return; // 異常の状況は、対になる判定の下に出す
+    if (it.kind === 'text') {
+      // 「異常の状況N」は対になる判定の下に出す。対のない記述欄は、ここに1つの欄として出す
+      if (paired[it.title]) return;
+      const w = document.createElement('div'); w.className = 'jq';
+      const tt = document.createElement('div'); tt.className = 'jt'; tt.textContent = it.title; w.appendChild(tt);
+      w.appendChild(noteInput(it.title, ''));
+      box.appendChild(w);
+      return;
+    }
+    if (it.kind !== 'choice') return;
     const wrap = document.createElement('div'); wrap.className = 'jq';
     const t = document.createElement('div'); t.className = 'jt';
     t.textContent = it.title.replace(/^点検\d+_\d+_/, '') + (it.required ? '' : '（任意）');
@@ -457,14 +477,7 @@ function renderJudge() {
     if (it.title === '詳細点検の要否' && recommend && ans[it.title] !== '要') { sel.textContent += '※「詳細点検推奨」の項目があります'; sel.className = 'jsel bad'; }
     if (sel.textContent) wrap.appendChild(sel);
     const nt = noteOf(it.title);
-    if (nt && texts[nt] && (isBad(ans[it.title] || '') || ans[nt])) {
-      const inp = document.createElement('input');
-      inp.className = 'note';
-      inp.placeholder = '異常の状況（位置・大きさなど）';
-      inp.value = ans[nt] || '';
-      inp.onchange = () => { (store.tree.answers || (store.tree.answers = {}))[nt] = inp.value.trim(); saveStore(); };
-      wrap.appendChild(inp);
-    }
+    if (nt && texts[nt]) wrap.appendChild(noteInput(nt, '異常の状況（位置・大きさなど）'));
     box.appendChild(wrap);
   });
 }
