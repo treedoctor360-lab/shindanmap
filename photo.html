@@ -614,8 +614,31 @@ function judgeSig() {
 
 // ───────── 判定の送信（フォームを開かずに、フォームへ直接送る） ─────────
 /** 成功したら true。msg に経過を出す */
+let submitError = ''; // 受付が返した、送れなかった理由
 async function submitDirect(msg, t, q) {
   setMsg(msg, '判定を送信しています…');
+  submitError = '';
+  // 新しい受付（GAS）なら、受付からフォームに送る。ログインが要るフォーム（写真の質問があるもの）でも送れ、断られた理由も分かる
+  if (store.config.canSubmit) {
+    let res;
+    try {
+      res = await callGas({
+        action: 'submit',
+        basic: { route: t.route, number: pad4(t.number), date: $('date').value || todayString(), inspector: store.inspector || '', species: t.species || '', diameter: t.diameter || '' },
+        answers: store.tree.answers || {},
+      });
+    } catch (e) {
+      submitError = e.message || '電波を確かめてください';
+      return false;
+    }
+    if (!res.ok) { submitError = res.error || ''; return false; }
+    store.tree.formOpened = true;
+    store.tree.sentSig = judgeSig();
+    saveStore();
+    showStatus();
+    return true;
+  }
+  // 前の版の受付：フォームの送信先に直接送る
   const started = Date.now();
   try {
     // Google フォームの送信先（formResponse）に送る。返事は読めない（no-cors）ので、あとで回答シートを見て確かめる
@@ -915,6 +938,7 @@ async function sendAll() {
   if (needForm) {
     const ok = await submitDirect(msg, t, q);
     if (ok) result.push('判定を送信しました');
+    else if (submitError) { result.push('判定を送れませんでした（' + submitError + '）'); bad = true; }
     else { result.push('判定が回答シートに届きませんでした。電波を確かめて、もう一度押してください。続くときは②の「フォームで確かめて送る」で送ると、足りない項目がフォームに表示されます'); bad = true; }
   }
   if (nPhotos) {
@@ -989,7 +1013,7 @@ async function saveSettings() {
   setMsg($('setMsg'), '接続しています…');
   try {
     const cfg = await callGas({ action: 'config' });
-    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form, items: cfg.items || [] };
+    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form, items: cfg.items || [], canSubmit: !!cfg.canSubmit };
     saveStore();
     renderProfiles();
     showMain();
@@ -1000,6 +1024,19 @@ async function saveSettings() {
     saveStore();
     setMsg($('setMsg'), '接続できませんでした：' + e.message, 'err');
   }
+}
+
+/** 受付の設定（判定項目・路線名・送り方）を裏で読み直す。受付の GAS を新しくしたとき、つなぎ直さなくても反映される */
+async function refreshConfig() {
+  try {
+    const cfg = await callGas({ action: 'config' });
+    if (!cfg.ok) return;
+    const before = JSON.stringify(store.config);
+    store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form, items: cfg.items || [], canSubmit: !!cfg.canSubmit };
+    if (JSON.stringify(store.config) === before) return;
+    saveStore();
+    showMain();
+  } catch (e) { /* 電波がなければ、前に読んだ設定のまま */ }
 }
 
 // ───────── 設定用リンク（URL の # 以降に URL と合言葉を入れる。# 以降はサーバーに送られない） ─────────
@@ -1113,6 +1150,7 @@ $('btnNext').onclick = nextTree;
 showMain();
 lookupTree();
 readSetupLink().then((used) => {
+  if (!used && store.config && store.url) refreshConfig();
   if (used || store.config) return;
   openSettings();
   if (store.url && store.token) saveSettings(); // 前の版の設定があれば、そのままつなぐ
