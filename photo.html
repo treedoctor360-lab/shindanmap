@@ -72,7 +72,7 @@
 </head>
 <body>
 <header>
-  <h1>診断と写真</h1>
+  <div><h1>診断と写真</h1><div id="connName" style="font-size:12px;color:#2c5f2d"></div></div>
   <button class="small" id="btnSettings">設定</button>
 </header>
 
@@ -80,6 +80,11 @@
   <!-- 設定（初回、または「設定」を押したとき） -->
   <section class="card" id="settings" hidden>
     <h2>設定</h2>
+    <div id="profileBox" hidden>
+      <label class="f">接続先を切り替える<select id="profileSel"></select></label>
+      <p class="hint">個人の試作・会社など、つなぐ先ごとに設定と入力途中の内容を分けて残します。</p>
+    </div>
+    <label class="f">接続先の名前（例：会社、個人の試作）<input id="setName" placeholder="会社"></label>
     <label class="f">写真受付の URL（GAS のウェブアプリの URL。…/exec で終わる）<input id="setUrl" inputmode="url"></label>
     <label class="f">合言葉<input id="setToken" type="password" autocomplete="off"></label>
     <div class="grid2" style="margin-top:12px">
@@ -179,7 +184,41 @@ function loadStore() {
   } catch (e) { return {}; }
 }
 function saveStore() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch (e) { /* 開いている間だけ覚える */ }
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    if (store.name) { profiles.saved[store.name] = store; saveProfiles(); }
+  } catch (e) { /* 開いている間だけ覚える */ }
+}
+
+// ───────── 接続先（個人の試作・会社など）。それぞれの設定と入力途中の内容を別々に残す ─────────
+const PROFILE_KEY = 'photo-sender-profiles';
+let profiles = { saved: {} };
+try { profiles = JSON.parse(localStorage.getItem(PROFILE_KEY)) || profiles; } catch (e) { /* なし */ }
+if (!profiles.saved) profiles.saved = {};
+function saveProfiles() {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles)); } catch (e) { /* 開いている間だけ */ }
+}
+/** 接続先を切り替える（今の内容を残してから、別の接続先の内容を読み込み、ページを開き直す） */
+function switchProfile(name) {
+  if (typeof pickedCount === 'function' && store.config && pickedCount() > 0) {
+    setMsg($('setMsg'), '送っていない写真があります。送るか取り消してから切り替えてください', 'err');
+    renderProfiles();
+    return;
+  }
+  saveStore();
+  const next = name ? profiles.saved[name] : { inspector: store.inspector }; // 新しい接続先は点検者だけ引き継ぐ
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(next || {})); } catch (e) { /* なし */ }
+  location.reload();
+}
+function renderProfiles() {
+  const names = Object.keys(profiles.saved);
+  $('profileBox').hidden = !names.length;
+  const sel = $('profileSel');
+  sel.textContent = '';
+  names.forEach((n) => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+  const o = document.createElement('option'); o.value = ''; o.textContent = '＋ 新しい接続先を足す'; sel.appendChild(o);
+  sel.value = store.name && profiles.saved[store.name] ? store.name : '';
+  $('connName').textContent = store.name ? '接続先：' + store.name : '';
 }
 const store = Object.assign(
   {
@@ -190,6 +229,10 @@ const store = Object.assign(
   },
   loadStore()
 );
+
+// 接続先の名前がない前の版の設定は「最初の接続先」として残す（設定で名前を変えられる）
+if (store.url && !store.name) { store.name = '最初の接続先'; }
+if (store.name && !profiles.saved[store.name]) { profiles.saved[store.name] = store; saveProfiles(); }
 
 const $ = (id) => document.getElementById(id);
 
@@ -873,6 +916,8 @@ function nextTree() {
 
 // ───────── 設定 ─────────
 function openSettings() {
+  renderProfiles();
+  $('setName').value = store.name || '';
   $('setUrl').value = store.url;
   $('setToken').value = store.token;
   setMsg($('setMsg'), '');
@@ -887,6 +932,11 @@ async function saveSettings() {
     setMsg($('setMsg'), 'URL は https://script.google.com/…/exec の形にしてください', 'err');
     return;
   }
+  const name = $('setName').value.trim();
+  if (!name) { setMsg($('setMsg'), '接続先の名前を入れてください（例：会社）', 'err'); return; }
+  if (name !== store.name && profiles.saved[name]) { setMsg($('setMsg'), '「' + name + '」はもうあります。上の「接続先を切り替える」から選ぶか、別の名前にしてください', 'err'); return; }
+  if (store.name && name !== store.name) delete profiles.saved[store.name]; // 名前を変えたとき
+  store.name = name;
   store.url = url;
   store.token = $('setToken').value.trim();
   setMsg($('setMsg'), '接続しています…');
@@ -894,6 +944,7 @@ async function saveSettings() {
     const cfg = await callGas({ action: 'config' });
     store.config = { routes: cfg.routes, parts: cfg.parts, form: cfg.form, items: cfg.items || [] };
     saveStore();
+    renderProfiles();
     showMain();
     lookupTree();
     setMsg($('setMsg'), '接続しました（' + cfg.title + '）', 'ok');
@@ -906,7 +957,7 @@ async function saveSettings() {
 
 // ───────── 設定用リンク（URL の # 以降に URL と合言葉を入れる。# 以降はサーバーに送られない） ─────────
 function setupLink() {
-  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ url: store.url, token: store.token }))));
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ url: store.url, token: store.token, name: store.name || '' }))));
   return location.origin + location.pathname + '#setup=' + encodeURIComponent(payload);
 }
 
@@ -941,8 +992,11 @@ async function readSetupLink() {
   history.replaceState(null, '', location.pathname); // 合言葉が画面や履歴に残らないよう、すぐに消す
   try {
     const data = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+    // 別の接続先が入っている端末なら、今の内容を残してから新しい接続先として入れる
+    if (store.url && store.url !== data.url) { saveStore(); Object.keys(store).forEach((k) => { if (k !== 'inspector') delete store[k]; }); store.tree = { route: '', number: 1 }; store.sent = []; }
     store.url = data.url;
     store.token = data.token;
+    store.name = data.name || store.name || '';
     saveStore();
     openSettings();
     await saveSettings();
@@ -986,6 +1040,8 @@ function showMain() {
 $('btnSettings').onclick = openSettings;
 $('btnClose').onclick = () => { $('settings').hidden = true; };
 $('btnSave').onclick = saveSettings;
+$('profileSel').onchange = () => switchProfile($('profileSel').value);
+renderProfiles();
 $('btnCopyLink').onclick = copyLink;
 $('btnMinus').onclick = () => { $('number').value = pad4(Math.max(1, (parseInt($('number').value, 10) || 1) - 1)); treeChanged(); };
 $('btnPlus').onclick = () => { $('number').value = pad4((parseInt($('number').value, 10) || 0) + 1); treeChanged(); };
