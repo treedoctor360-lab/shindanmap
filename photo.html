@@ -153,6 +153,7 @@
   <!-- ③ 写真 -->
   <section class="card">
     <h2><span class="step">3</span>写真</h2>
+    <div class="msg err" id="needMsg" hidden></div>
     <div id="parts"></div>
     <div class="msg" id="sendMsg"></div>
     <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真はこの端末で縮小（長い辺 1600px）してから送ります。あとから撮り足して、もう一度「判定と写真を送信」を押してもかまいません（送った判定を変えていなければ、写真だけが送られます）。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
@@ -329,6 +330,38 @@ function checkTree(msgEl) {
 }
 
 // ───────── 木の記録（受付にある回答と写真）を読む ─────────
+// ───────── 撮り忘れの確認 ─────────
+// 全景はどの木も必ず撮る。判定に ②〜④（異常）があれば、異常個所の写真も撮る
+function hasPhoto(part) {
+  return (picked[part] || []).length > 0
+    || store.sent.some((x) => x.part === part)
+    || !!(treeRecord && (treeRecord.photos || []).some((x) => x.part === part));
+}
+function badItems() {
+  const ans = store.tree.answers || {};
+  return Object.keys(ans).filter((k) => !/^異常の状況/.test(k) && /^[②③④]/.test(ans[k] || ''))
+    .map((k) => k.replace(/^点検\d+_\d+_/, '').replace(/（.*$/, ''));
+}
+/** まだ写真がない、撮るべき部位 [{ part, why }] */
+function photoNeeds() {
+  const parts = (store.config && store.config.parts) || [];
+  const need = [];
+  const whole = parts.find((p) => /全景/.test(p));
+  if (whole) need.push({ part: whole, why: '全景はどの木も撮ります' });
+  const bad = badItems();
+  const abn = parts.find((p) => /異常/.test(p));
+  if (abn && bad.length) need.push({ part: abn, why: '異常の項目があります（' + bad.join('、') + '）' });
+  return need.filter((n) => !hasPhoto(n.part));
+}
+/** ③の上の注意と、部位の「必要」の印を今の状態に合わせる */
+function updateNeeds() {
+  const need = photoNeeds();
+  const box = $('needMsg');
+  box.hidden = !need.length;
+  box.textContent = need.length ? '撮り忘れに注意：' + need.map((n) => n.part + '（' + n.why + '）').join('、') : '';
+  document.querySelectorAll('[data-need]').forEach((e) => { e.hidden = !need.some((n) => n.part === e.dataset.need); });
+}
+
 let treeRecord = null;   // { route, number, responses: [{ time, editUrl }], photos: [...] }
 let lookupSeq = 0;
 
@@ -523,6 +556,7 @@ function renderJudge() {
     if (nt && texts[nt]) wrap.appendChild(noteInput(nt, '異常の状況（位置・大きさなど）'));
     box.appendChild(wrap);
   });
+  updateNeeds();
 }
 
 /** まだ選んでいない判定を「①…」（異常なし）に、詳細点検の要否を「不要」にする */
@@ -644,6 +678,12 @@ function renderParts() {
     head.className = 'part-head';
     const title = document.createElement('strong');
     title.textContent = part;
+    const mark = document.createElement('span');
+    mark.dataset.need = part;
+    mark.textContent = ' 必要';
+    mark.style.cssText = 'color:#b3261e;font-size:13px;margin-left:4px';
+    mark.hidden = true;
+    title.appendChild(mark);
     // 写真のボタンを作る。camera = true ならカメラを直接開く（capture）。Android の写真選択画面にはカメラがないため分ける
     const makeBtn = (label, camera, replace) => {
       const btn = document.createElement('label');
@@ -718,6 +758,7 @@ function renderParts() {
     if (thumbs.childNodes.length) wrap.appendChild(thumbs);
     box.appendChild(wrap);
   });
+  updateNeeds();
 }
 
 /** 写真を縮小して JPEG の base64（先頭の data:… を除いた文字）にする */
@@ -855,7 +896,11 @@ async function sendAll() {
   // 確かめること（2回押しで進む）
   const warns = [];
   if (needForm && treeRecord && treeRecord.responses.length) warns.push('この番号の判定は送信済みです。新しい回答として送り直します（新しいほうが使われます）');
-  if (!nPhotos && !hasSentPhotos) warns.push('写真がまだありません。写真なしで判定だけ送ります');
+  // 全景は必須（ないと送らない）。異常個所は注意を出し、2回押しで送れる
+  const need = photoNeeds();
+  const must = need.filter((n) => /全景/.test(n.part));
+  if (must.length) { setMsg(msg, must[0].part + 'の写真がありません。③で「撮る」か「選ぶ」で入れてから押してください（全景はどの木も必須です）', 'err'); return; }
+  if (need.length) warns.push('撮り忘れ：' + need.map((n) => n.part + '（' + n.why + '）').join('、'));
   if (warns.length && !allArmed) {
     allArmed = true;
     setMsg(msg, warns.join('。') + '。よければ、もう一度押してください', 'warn');
@@ -891,6 +936,8 @@ function nextTree() {
   const warn = [];
   if (!store.tree.formOpened) warn.push('判定をまだ送信していません');
   if (unsent) warn.push('送っていない写真が ' + unsent + ' 枚あります');
+  const need = photoNeeds();
+  if (need.length) warn.push('撮り忘れ：' + need.map((n) => n.part).join('・'));
   if (warn.length && !nextArmed) {
     // 確認ダイアログを使わず、2回押しで進む
     nextArmed = true;
