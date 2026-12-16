@@ -52,6 +52,12 @@
   .chip.on.bad { background: #b3261e; border-color: #b3261e; }
   .jsel { font-size: 13px; color: #555; margin-top: 4px; }
   .jsel.bad { color: #b3261e; font-weight: 600; }
+  .nhelp { display: none; margin-top: 6px; }
+  .nbox:focus-within .nhelp { display: block; }
+  .nhelp .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
+  .nhelp .ph { font-size: 13px; padding: 5px 9px; border-radius: 14px; border: 1px solid #9bb7d6; background: #eef4fb; color: #1f4f85; }
+  .nhelp .ky { font-size: 15px; min-width: 40px; padding: 5px 8px; border-radius: 6px; border: 1px solid #aaa; background: #f6f6f6; }
+  .nhelp .lb { font-size: 12px; color: #666; width: 100%; }
   .jq input.note { width: 100%; margin-top: 6px; font-size: 15px; padding: 7px; border: 1px solid #aaa; border-radius: 8px; }
   details.answers { margin: 0 0 8px; font-size: 14px; }
   .lrow { display: block; width: 100%; text-align: left; border: 1px solid #ddd; border-radius: 8px; background: #fff; padding: 8px 10px; margin-bottom: 6px; font-size: 14px; line-height: 1.45; color: #222; }
@@ -509,12 +515,46 @@ function renderJudge() {
   items.forEach((it) => { const n = it.kind === 'choice' && noteOf(it.title); if (n && texts[n]) paired[n] = true; });
   // 記述欄（入れた文は、その木の答えとして端末に残す）
   const noteInput = (title, ph) => {
+    const box = document.createElement('div');
+    box.className = 'nbox';
     const inp = document.createElement('input');
     inp.className = 'note';
     inp.placeholder = ph;
     inp.value = ans[title] || '';
-    inp.oninput = () => { (store.tree.answers || (store.tree.answers = {}))[title] = inp.value.trim(); saveStore(); };
-    return inp;
+    const save = () => { (store.tree.answers || (store.tree.answers = {}))[title] = inp.value.trim(); saveStore(); };
+    inp.oninput = save;
+    box.appendChild(inp);
+    // 欄を押したときだけ出る、入力の手助け（よく使う言い回し・寸法の記号）
+    const help = document.createElement('div');
+    help.className = 'nhelp';
+    // ボタンを押しても欄から外れないようにし、カーソルの位置に入れる
+    const insert = (text) => {
+      const a = inp.selectionStart == null ? inp.value.length : inp.selectionStart;
+      const b = inp.selectionEnd == null ? a : inp.selectionEnd;
+      inp.value = inp.value.slice(0, a) + text + inp.value.slice(b);
+      inp.setSelectionRange(a + text.length, a + text.length);
+      save();
+    };
+    const btn = (label, cls, onTap) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = cls; b.textContent = label;
+      b.onpointerdown = (e) => e.preventDefault(); // 押しても入力欄のキーボードを閉じない
+      b.onclick = () => { onTap(); inp.focus(); };
+      return b;
+    };
+    const phrases = ((store.phrases || {})[title] || []).slice(0, 8);
+    if (phrases.length) {
+      const row = document.createElement('div'); row.className = 'row';
+      const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = 'これまでの書き方（押すと入ります）';
+      row.appendChild(lb);
+      phrases.forEach((t) => row.appendChild(btn(t, 'ph', () => insert((inp.value && !/[、。\s]$/.test(inp.value) ? '、' : '') + t))));
+      help.appendChild(row);
+    }
+    const keys = document.createElement('div'); keys.className = 'row';
+    [['H', 'H'], ['m', 'm'], ['cm', 'cm'], ['×', '×'], ['/', '/']].forEach(([label, text]) => keys.appendChild(btn(label, 'ky', () => insert(text))));
+    help.appendChild(keys);
+    box.appendChild(help);
+    return box;
   };
   const recommend = items.some((it) => it.kind === 'choice' && /詳細点検推奨/.test(ans[it.title] || ''));
   items.forEach((it) => {
@@ -1035,6 +1075,16 @@ async function saveSettings() {
   }
 }
 
+/** 異常の状況の「これまでの書き方」を受付から読む（チーム全員の入力から、よく使う言い回し） */
+async function loadPhrases() {
+  try {
+    const res = await callGas({ action: 'phrases' });
+    store.phrases = res.phrases || {};
+    saveStore();
+    renderJudge();
+  } catch (e) { /* 古い受付や電波がないときは、前に読んだ候補のまま */ }
+}
+
 /** 受付の設定（判定項目・路線名・送り方）を裏で読み直す。受付の GAS を新しくしたとき、つなぎ直さなくても反映される */
 async function refreshConfig() {
   try {
@@ -1159,7 +1209,7 @@ $('btnNext').onclick = nextTree;
 showMain();
 lookupTree();
 readSetupLink().then((used) => {
-  if (!used && store.config && store.url) refreshConfig();
+  if (!used && store.config && store.url) { refreshConfig(); loadPhrases(); }
   if (used || store.config) return;
   openSettings();
   if (store.url && store.token) saveSettings(); // 前の版の設定があれば、そのままつなぐ
