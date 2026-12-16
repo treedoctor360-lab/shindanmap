@@ -754,7 +754,7 @@ function renderParts() {
       t.appendChild(a);
       const st = document.createElement('div');
       st.className = 'st';
-      st.textContent = '済';
+      st.textContent = x.form ? 'フォーム' : '済'; // フォームの写真の質問から送った写真
       t.appendChild(st);
       thumbsBox.appendChild(t);
     });
