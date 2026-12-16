@@ -551,7 +551,7 @@ function renderJudge() {
       help.appendChild(row);
     }
     const keys = document.createElement('div'); keys.className = 'row';
-    [['H', 'H'], ['m', 'm'], ['cm', 'cm'], ['×', '×'], ['/', '/']].forEach(([label, text]) => keys.appendChild(btn(label, 'ky', () => insert(text))));
+    [['H', 'H'], ['L', 'L'], ['φ', 'φ'], ['m', 'm'], ['cm', 'cm'], ['×', '×'], ['/', '/']].forEach(([label, text]) => keys.appendChild(btn(label, 'ky', () => insert(text))));
     help.appendChild(keys);
     box.appendChild(help);
     return box;
