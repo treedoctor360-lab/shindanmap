@@ -193,7 +193,8 @@ function loadStore() {
 function saveStore() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(store));
-    if (store.name) { profiles.saved[store.name] = store; saveProfiles(); }
+    // 接続先ごとに「写し」を残す（同じものを2つの名前で持つと、片方を直したときにもう片方も変わってしまうため）
+    if (store.name) { profiles.saved[store.name] = JSON.parse(JSON.stringify(store)); saveProfiles(); }
   } catch (e) { /* 開いている間だけ覚える */ }
 }
 
@@ -202,6 +203,8 @@ const PROFILE_KEY = 'photo-sender-profiles';
 let profiles = { saved: {} };
 try { profiles = JSON.parse(localStorage.getItem(PROFILE_KEY)) || profiles; } catch (e) { /* なし */ }
 if (!profiles.saved) profiles.saved = {};
+// 前の版で、名前と中身がずれて残った接続先を直す（中身の名前を、一覧の名前にそろえる）
+Object.keys(profiles.saved).forEach((k) => { if (profiles.saved[k] && profiles.saved[k].name !== k) profiles.saved[k].name = k; });
 function saveProfiles() {
   try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles)); } catch (e) { /* 開いている間だけ */ }
 }
@@ -213,7 +216,7 @@ function switchProfile(name) {
     return;
   }
   saveStore();
-  const next = name ? profiles.saved[name] : { inspector: store.inspector }; // 新しい接続先は点検者だけ引き継ぐ
+  const next = name ? Object.assign(JSON.parse(JSON.stringify(profiles.saved[name] || {})), { name }) : { inspector: store.inspector }; // 新しい接続先は点検者だけ引き継ぐ
   try { localStorage.setItem(STORE_KEY, JSON.stringify(next || {})); } catch (e) { /* なし */ }
   location.reload();
 }
@@ -239,7 +242,7 @@ const store = Object.assign(
 
 // 接続先の名前がない前の版の設定は「最初の接続先」として残す（設定で名前を変えられる）
 if (store.url && !store.name) { store.name = '最初の接続先'; }
-if (store.name && !profiles.saved[store.name]) { profiles.saved[store.name] = store; saveProfiles(); }
+if (store.name && !profiles.saved[store.name]) { profiles.saved[store.name] = JSON.parse(JSON.stringify(store)); saveProfiles(); }
 
 const $ = (id) => document.getElementById(id);
 
