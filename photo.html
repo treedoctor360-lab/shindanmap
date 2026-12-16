@@ -814,31 +814,39 @@ async function sendPhotos(msg, t) {
   const total = pickedCount();
   sending = true;
   let done = 0, failed = 0;
-  for (const part of parts) {
-    const list = picked[part];
-    let replaceDone = false; // 撮り直しの指示は、その部位で最初に送る1枚にだけ付ける
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      p.status = '送信中'; renderParts();
-      setMsg(msg, '写真を送信中… ' + (done + failed + 1) + ' / ' + total);
-      try {
-        const data = await resizeToBase64(p.file);
-        const small = await makeThumb(p.file);
-        const replace = !!p.replace && !replaceDone;
-        const res = await callGas({ action: 'upload', route: t.route, number: pad4(t.number), part, replace, data });
-        if (replace) { store.sent = store.sent.filter((x) => x.part !== part); replaceDone = true; }
-        store.sent.push({ part, name: res.name, url: res.url, id: res.id });
-        if (small && res.id) { thumbCache[res.id] = small; saveThumbs(); }
-        saveStore();
-        URL.revokeObjectURL(p.preview);
-        list.splice(i, 1); i--; // 送れた写真は一覧から外す
-        done++;
-      } catch (e) {
-        p.status = '失敗'; failed++;
-      }
-      renderParts();
+  // 送る写真の一覧。撮り直しの指示は、その部位で最初の1枚にだけ付ける
+  const jobs = [];
+  parts.forEach((part) => {
+    picked[part].forEach((p, i) => jobs.push({ part, p, replace: !!p.replace && !picked[part].slice(0, i).some((q) => q.replace) }));
+  });
+  const sendOne = async (job) => {
+    const { part, p, replace } = job;
+    p.status = '送信中'; renderParts();
+    setMsg(msg, '写真を送信中… ' + (done + failed) + ' / ' + total + ' 枚済み');
+    try {
+      const data = await resizeToBase64(p.file);
+      const small = await makeThumb(p.file);
+      const res = await callGas({ action: 'upload', route: t.route, number: pad4(t.number), part, replace, data });
+      if (replace) store.sent = store.sent.filter((x) => x.part !== part);
+      store.sent.push({ part, name: res.name, url: res.url, id: res.id });
+      if (small && res.id) { thumbCache[res.id] = small; saveThumbs(); }
+      saveStore();
+      URL.revokeObjectURL(p.preview);
+      const list = picked[part];
+      const k = list.indexOf(p);
+      if (k >= 0) list.splice(k, 1); // 送れた写真は一覧から外す
+      done++;
+    } catch (e) {
+      p.status = '失敗'; failed++;
     }
-  }
+    renderParts();
+  };
+  // 撮り直し（前の写真を「差し替え前」へ移す）を先に済ませる。同じ部位の新しい写真まで移さないため
+  for (const job of jobs.filter((j) => j.replace)) await sendOne(job);
+  // 残りは2枚ずつ並べて送る（電波の待ち時間を重ねて、全体を速くする）
+  const rest = jobs.filter((j) => !j.replace);
+  const worker = async () => { while (rest.length) await sendOne(rest.shift()); };
+  await Promise.all([worker(), worker()]);
   sending = false;
   return { done, failed };
 }
