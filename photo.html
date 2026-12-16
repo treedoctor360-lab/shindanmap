@@ -52,6 +52,14 @@
   .chip.on.bad { background: #b3261e; border-color: #b3261e; }
   .jsel { font-size: 13px; color: #555; margin-top: 4px; }
   .jsel.bad { color: #b3261e; font-weight: 600; }
+  #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 50; display: flex; flex-direction: column; }
+  #viewer[hidden] { display: none; }
+  #viewer .vimg { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 8px; }
+  #viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #viewer .vmsg { color: #eee; font-size: 15px; text-align: center; }
+  #viewer .vbar { display: flex; gap: 8px; padding: 10px 12px 18px; background: #111; }
+  #viewer .vbar a, #viewer .vbar button { flex: 1; text-align: center; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid #888; background: #222; color: #fff; text-decoration: none; }
+  #viewer .vname { color: #ccc; font-size: 13px; padding: 8px 12px 0; background: #111; word-break: break-all; }
   .nhelp { display: none; margin-top: 6px; }
   .nbox:focus-within .nhelp { display: block; }
   .nhelp .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
@@ -174,6 +182,11 @@
 <footer>© 2026– Koh Kitsukawa. All rights reserved.</footer>
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<div id="viewer" hidden>
+  <div class="vimg"><img id="vImg" alt=""><div class="vmsg" id="vMsg"></div></div>
+  <div class="vname" id="vName"></div>
+  <div class="vbar"><a id="vDrive" href="#" target="_blank" rel="noopener">ドライブで表示</a><button type="button" id="vClose">閉じる</button></div>
+</div>
 <script>
 // ───────── 設定値 ─────────
 const MAX_SIDE = 1600;     // 縮小後の長い辺（px）
@@ -783,8 +796,8 @@ function renderParts() {
       const t = document.createElement('div');
       t.className = 'thumb sent-t';
       const a = document.createElement('a');
-      a.href = x.url; a.target = '_blank'; a.rel = 'noopener';
-      a.title = x.name;
+      a.href = x.url; a.title = x.name;
+      a.onclick = (e) => { e.preventDefault(); openViewer(x); }; // ページの中で大きく見る（ドライブの権限がなくても見られる）
       if (x.id && thumbCache[x.id]) {
         const img = document.createElement('img');
         img.src = thumbCache[x.id]; img.alt = x.name;
@@ -826,6 +839,35 @@ function renderParts() {
   });
   updateNeeds();
 }
+
+// ───────── 写真を大きく見る ─────────
+const bigCache = {}; // 開いている間だけ覚える（端末の保存場所を使い切らないため）
+let viewerSeq = 0;
+async function openViewer(x) {
+  const seq = ++viewerSeq;
+  $('viewer').hidden = false;
+  $('vImg').removeAttribute('src');
+  $('vImg').alt = x.name || '';
+  $('vName').textContent = x.name || '';
+  $('vDrive').href = x.url;
+  $('vDrive').hidden = !x.url || x.url === '#';
+  if (thumbCache[x.id]) $('vImg').src = thumbCache[x.id]; // まず小さい画像を出しておく
+  if (bigCache[x.id]) { $('vImg').src = bigCache[x.id]; $('vMsg').textContent = ''; return; }
+  $('vMsg').textContent = '大きい写真を読み込み中…';
+  try {
+    const res = await callGas({ action: 'photo', id: x.id });
+    if (seq !== viewerSeq) return;
+    bigCache[x.id] = res.data;
+    $('vImg').src = res.data;
+    $('vMsg').textContent = '';
+  } catch (e) {
+    if (seq !== viewerSeq) return;
+    $('vMsg').textContent = '大きい写真を読めませんでした（' + (e.message || '電波を確かめてください') + '）。受付（GAS）が古い版かもしれません';
+  }
+}
+function closeViewer() { viewerSeq++; $('viewer').hidden = true; }
+$('vClose').onclick = closeViewer;
+$('viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer' || e.target.classList.contains('vimg')) closeViewer(); });
 
 /** 写真を縮小して JPEG の base64（先頭の data:… を除いた文字）にする */
 async function resizeToBase64(file) {
