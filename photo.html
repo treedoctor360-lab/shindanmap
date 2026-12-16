@@ -331,7 +331,8 @@ function checkTree(msgEl) {
 
 // ───────── 木の記録（受付にある回答と写真）を読む ─────────
 // ───────── 撮り忘れの確認 ─────────
-// 全景はどの木も必ず撮る。判定に ②〜④（異常）があれば、異常個所の写真も撮る
+// 全景と根本はどの木も必ず撮る（ないと送らない）。判定に ②〜④（異常）があれば、異常個所の写真も撮る（注意のみ）
+const MUST_PARTS = /^(全景|根本|根元)$/; // どの木も必須の部位
 function hasPhoto(part) {
   return (picked[part] || []).length > 0
     || store.sent.some((x) => x.part === part)
@@ -346,8 +347,7 @@ function badItems() {
 function photoNeeds() {
   const parts = (store.config && store.config.parts) || [];
   const need = [];
-  const whole = parts.find((p) => /全景/.test(p));
-  if (whole) need.push({ part: whole, why: '全景はどの木も撮ります' });
+  parts.filter((p) => MUST_PARTS.test(p)).forEach((p) => need.push({ part: p, why: p + 'はどの木も撮ります', must: true }));
   const bad = badItems();
   const abn = parts.find((p) => /異常/.test(p));
   if (abn && bad.length) need.push({ part: abn, why: '異常の項目があります（' + bad.join('、') + '）' });
@@ -927,11 +927,12 @@ async function sendAll() {
   // 確かめること（2回押しで進む）
   const warns = [];
   if (needForm && treeRecord && treeRecord.responses.length) warns.push('この番号の判定は送信済みです。新しい回答として送り直します（新しいほうが使われます）');
-  // 全景は必須（ないと送らない）。異常個所は注意を出し、2回押しで送れる
+  // 全景と根本は必須（ないと送らない）。異常個所は注意を出し、2回押しで送れる
   const need = photoNeeds();
-  const must = need.filter((n) => /全景/.test(n.part));
-  if (must.length) { setMsg(msg, must[0].part + 'の写真がありません。③で「撮る」か「選ぶ」で入れてから押してください（全景はどの木も必須です）', 'err'); return; }
-  if (need.length) warns.push('撮り忘れ：' + need.map((n) => n.part + '（' + n.why + '）').join('、'));
+  const must = need.filter((n) => n.must);
+  if (must.length) { setMsg(msg, must.map((n) => n.part).join('・') + 'の写真がありません。③で「撮る」か「選ぶ」で入れてから押してください（全景と根本はどの木も必須です）', 'err'); return; }
+  const soft = need.filter((n) => !n.must);
+  if (soft.length) warns.push('撮り忘れ：' + soft.map((n) => n.part + '（' + n.why + '）').join('、'));
   if (warns.length && !allArmed) {
     allArmed = true;
     setMsg(msg, warns.join('。') + '。よければ、もう一度押してください', 'warn');
