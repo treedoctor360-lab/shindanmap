@@ -58,6 +58,7 @@
   #viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
   #viewer .vmsg { color: #eee; font-size: 15px; text-align: center; }
   #viewer .vbar { display: flex; gap: 8px; padding: 10px 12px 18px; background: #111; }
+  #viewer .vbar #vRemove { border-color: #c0634f; color: #ffb4a3; }
   #viewer .vbar a, #viewer .vbar button { flex: 1; text-align: center; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid #888; background: #222; color: #fff; text-decoration: none; }
   #viewer .vname { color: #ccc; font-size: 13px; padding: 8px 12px 0; background: #111; word-break: break-all; }
   .nhelp { display: none; margin-top: 6px; }
@@ -185,7 +186,8 @@
 <div id="viewer" hidden>
   <div class="vimg"><img id="vImg" alt=""><div class="vmsg" id="vMsg"></div></div>
   <div class="vname" id="vName"></div>
-  <div class="vbar"><a id="vDrive" href="#" target="_blank" rel="noopener">ドライブで表示</a><button type="button" id="vClose">閉じる</button></div>
+  <div class="vmsg" id="vRemoveMsg" style="padding:6px 12px;background:#111"></div>
+  <div class="vbar"><button type="button" id="vRemove">この写真を外す</button><a id="vDrive" href="#" target="_blank" rel="noopener">ドライブで表示</a><button type="button" id="vClose">閉じる</button></div>
 </div>
 <script>
 // ───────── 設定値 ─────────
@@ -839,8 +841,15 @@ function renderParts() {
 // ───────── 写真を大きく見る ─────────
 const bigCache = {}; // 開いている間だけ覚える（端末の保存場所を使い切らないため）
 let viewerSeq = 0;
+let viewerPhoto = null;
+let removeArmed = false;
 async function openViewer(x) {
   const seq = ++viewerSeq;
+  viewerPhoto = x;
+  removeArmed = false;
+  $('vRemove').textContent = 'この写真を外す';
+  $('vRemove').disabled = false;
+  $('vRemoveMsg').textContent = '';
   $('viewer').hidden = false;
   $('vImg').removeAttribute('src');
   $('vImg').alt = x.name || '';
@@ -861,8 +870,36 @@ async function openViewer(x) {
     $('vMsg').textContent = '大きい写真を読めませんでした（' + (e.message || '電波を確かめてください') + '）。受付（GAS）が古い版かもしれません';
   }
 }
-function closeViewer() { viewerSeq++; $('viewer').hidden = true; }
+function closeViewer() { viewerSeq++; $('viewer').hidden = true; viewerPhoto = null; }
+
+/** 送った写真を1枚だけ外す（消さずに「差し替え前」フォルダへ移す）。まちがい防止に2回押しで外す */
+async function removeViewerPhoto() {
+  const x = viewerPhoto;
+  if (!x || !x.id) return;
+  if (!removeArmed) {
+    removeArmed = true;
+    $('vRemove').textContent = 'もう一度押すと外します';
+    $('vRemoveMsg').textContent = 'この写真を外しますか？（消えずに「差し替え前」フォルダに残ります）';
+    return;
+  }
+  $('vRemove').disabled = true;
+  $('vRemoveMsg').textContent = '外しています…';
+  try {
+    await callGas({ action: 'remove', id: x.id });
+    store.sent = store.sent.filter((s) => s.id !== x.id);
+    saveStore();
+    closeViewer();
+    renderParts();
+    lookupTree();
+  } catch (e) {
+    $('vRemove').disabled = false;
+    removeArmed = false;
+    $('vRemove').textContent = 'この写真を外す';
+    $('vRemoveMsg').textContent = '外せませんでした（' + (e.message || '電波を確かめてください') + '）。受付（GAS）が古い版かもしれません';
+  }
+}
 $('vClose').onclick = closeViewer;
+$('vRemove').onclick = removeViewerPhoto;
 $('viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer' || e.target.classList.contains('vimg')) closeViewer(); });
 
 /** 写真を縮小して JPEG の base64（先頭の data:… を除いた文字）にする */
