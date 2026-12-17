@@ -147,7 +147,7 @@
       <summary>送った診断の内容を見る</summary>
       <div id="answerList"></div>
     </details>
-    <button id="btnEdit" class="sub" hidden style="margin-bottom:8px">この木の診断をフォームで直す</button>
+    <button id="btnEdit" class="sub" hidden style="margin-bottom:8px">フォームの修正画面を開く（別のタブ）</button>
     <div id="judge"></div>
     <button id="btnFill" class="small" style="margin:10px 0">まだ選んでいない項目を「異常なし」にする</button>
     <div class="msg" id="formMsg"></div>
@@ -406,7 +406,7 @@ async function lookupTree() {
       const d = new Date(res.responses[0].time);
       const when = (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
       const more = res.responses.length > 1 ? '（同じ番号の回答が ' + res.responses.length + ' 件あります）' : '';
-      setMsg(info, 'この木は診断済みです（' + when + ' 送信）' + more, res.responses.length > 1 ? 'warn' : 'ok');
+      setMsg(info, 'この木は診断済みです（' + when + ' 送信）' + more + '。直すときは、下の判定を変えて「判定と写真を送信」を押してください', res.responses.length > 1 ? 'warn' : 'ok');
       $('btnEdit').hidden = false;
       if (!res.answers) {
         // 受付（GAS）が古い版のままだと、診断の内容が返ってこない
@@ -472,8 +472,8 @@ function renderAnswers(answers) {
 /** 最新の回答の修正用リンクを開く */
 function openEdit() {
   if (!treeRecord || !treeRecord.responses.length) return;
-  const url = treeRecord.responses[0].editUrl;
-  showFormInPage(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'embedded=true', url);
+  // ログインが要るフォーム（写真の質問がある本番フォーム）はページの中では開けないので、別のタブで開く
+  window.open(treeRecord.responses[0].editUrl, '_blank', 'noopener');
 }
 
 // ───────── 診断フォームをページの中に出す ─────────
@@ -501,12 +501,8 @@ function closeForm() {
 $('formFrame').addEventListener('load', () => {
   if ($('formBox').hidden || $('formFrame').src === 'about:blank') return;
   frameLoads++;
-  if (frameLoads >= 2) {
-    $('formFrame').style.height = '420px'; // 送信後の画面は短い
-    store.tree.sentSig = judgeSig(); saveStore();
-    setMsg($('formMsg'), '診断を送信しました。写真は下の「判定と写真を送信」で送ってください', 'ok');
-    setTimeout(lookupTree, 1500); // 送った内容を読み直す
-  }
+  // 読み込みの回数では送信できたかを判断しない（ログイン画面への移動でも読み込みが起きるため）。
+  // 送れたかどうかは、ページに戻ったときに受付の記録を読み直して確かめる
 });
 
 // ───────── ② 判定の入力 ─────────
@@ -729,7 +725,7 @@ function openForm(ev) {
   const { q } = buildParams(t);
   q.set('usp', 'pp_url');
   const url = store.config.form.base + '?' + q.toString();
-  showFormInPage(url + '&embedded=true', url);
+  window.open(url, '_blank', 'noopener'); // 別のタブで開く。ページに戻ると記録を読み直す
 }
 
 // ───────── ③ 写真 ─────────
