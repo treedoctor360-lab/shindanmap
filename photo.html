@@ -175,6 +175,7 @@
   </section>
 
   <button id="btnAll" class="main" style="margin-bottom:6px">判定と写真を送信</button>
+  <button id="btnPhotoOnly" class="sub" style="margin-bottom:6px">写真だけ送る（判定は相方が送るとき）</button>
   <div class="msg" id="allMsg" style="margin-bottom:12px"></div>
   <button id="btnNext" class="sub">次の木へ</button>
   <div class="msg" id="nextMsg"></div>
@@ -1039,16 +1040,22 @@ async function sendAll() {
   if (needForm) {
     if (!(store.config.items || []).length) { setMsg(msg, '判定の項目が読み込まれていません（「設定」→「保存」で接続し直してください）', 'err'); return; }
     const r = buildParams(t);
-    if (r.missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + r.missing.join('、') + '。入れてから、もう一度押してください', 'err'); return; }
+    if (r.missing.length) { setMsg(msg, 'まだ入っていない項目があります：' + r.missing.join('、') + '。入れてから、もう一度押してください（写真だけ送るときは「写真だけ送る」を押してください）', 'err'); return; }
     q = r.q;
   }
   // 確かめること（2回押しで進む）
   const warns = [];
   if (needForm && treeRecord && treeRecord.responses.length) warns.push('この番号の判定は送信済みです。新しい回答として送り直します（新しいほうが使われます）');
   // 全景と根本は必須（ないと送らない）。異常個所は注意を出し、2回押しで送れる
-  const need = photoNeeds();
+  let need = photoNeeds();
+  if (need.some((n) => n.must)) {
+    // 2台で分けているとき、相方がもう送った写真を受付で確かめてから数える
+    setMsg(msg, '相方が送った写真を確かめています…');
+    await refreshTreePhotos(t);
+    need = photoNeeds();
+  }
   const must = need.filter((n) => n.must);
-  if (must.length) { setMsg(msg, must.map((n) => n.part).join('・') + 'の写真がありません。③で「撮る」か「選ぶ」で入れてから押してください（全景と根本はどの木も必須です）', 'err'); return; }
+  if (must.length) { setMsg(msg, must.map((n) => n.part).join('・') + 'の写真がありません。③で「撮る」か「選ぶ」で入れてから押してください（全景と根本はどの木も必須です）。2台で分けているときは、相方が送ってから、もう一度押してください', 'err'); return; }
   const soft = need.filter((n) => !n.must);
   if (soft.length) warns.push('撮り忘れ：' + soft.map((n) => n.part + '（' + n.why + '）').join('、'));
   if (warns.length && !allArmed) {
@@ -1076,6 +1083,41 @@ async function sendAll() {
   sending = false;
   $('btnAll').disabled = false;
   setMsg(msg, result.join('。'), bad ? 'err' : 'ok');
+  lookupTree();
+}
+
+/** 受付にあるこの木の写真だけを読み直す（判定の表示は変えない） */
+async function refreshTreePhotos(t) {
+  const route = t.route, number = pad4(t.number);
+  try {
+    const res = await callGas({ action: 'tree', route, number });
+    if ($('route').value !== route || pad4(parseInt($('number').value, 10) || 1) !== number) return; // 途中で別の木に変わった
+    if (!treeRecord) treeRecord = { route: t.route, number: pad4(t.number), responses: res.responses || [], photos: [] };
+    treeRecord.photos = res.photos || [];
+    store.sent = res.photos || [];
+    saveStore();
+    renderParts();
+  } catch (e) { /* 電波が弱いときは手元の情報だけで判断する */ }
+}
+
+// ───────── 写真だけ送る（2台で分けるとき） ─────────
+async function sendPhotoOnly() {
+  if (sending) return;
+  const msg = $('allMsg');
+  const t = checkTree(msg);
+  if (!t) return;
+  if (!pickedCount()) { setMsg(msg, '送る写真がありません。③で「撮る」か「選ぶ」で入れてから押してください', 'warn'); return; }
+  $('btnAll').disabled = true;
+  $('btnPhotoOnly').disabled = true;
+  sending = true;
+  const r = await sendPhotos(msg, t);
+  sending = false;
+  $('btnAll').disabled = false;
+  $('btnPhotoOnly').disabled = false;
+  const out = [];
+  if (r.done) out.push('写真 ' + r.done + ' 枚を送りました（判定はこの端末からは送っていません）');
+  if (r.failed) out.push('写真 ' + r.failed + ' 枚が送れませんでした（電波のよい所で、もう一度押してください）');
+  setMsg(msg, out.join('。'), r.failed ? 'err' : 'ok');
   lookupTree();
 }
 
@@ -1276,6 +1318,7 @@ $('btnList').onclick = () => {
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
 $('btnAll').onclick = sendAll;
+$('btnPhotoOnly').onclick = sendPhotoOnly;
 $('btnFill').onclick = fillNormal;
 $('btnEdit').onclick = openEdit;
 $('btnFormClose').onclick = closeForm;
