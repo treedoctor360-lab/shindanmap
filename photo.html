@@ -76,11 +76,9 @@
   .lrow .sub2 { color: #555; font-size: 13px; }
   .gapsum { font-size: 14px; line-height: 1.6; margin: 4px 0 6px; }
   .gapsum .bad { color: #b3261e; font-weight: 600; }
-  .grid { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 10px; }
-  .grid button { width: 38px; height: 30px; padding: 0; font-size: 12px; border-radius: 5px; border: 1px solid #9bc59d; background: #e6f3e6; color: #1d4d1f; }
-  .grid button.ph { border-color: #e0b35a; background: #fff4dc; color: #6b4a00; }
-  .grid button.miss { border: 2px solid #b3261e; background: #fff; color: #b3261e; font-weight: 600; }
-  .grid button.cur { outline: 2px solid #1f5fa5; }
+  .gapsum .nb { margin: 2px 4px 2px 0; padding: 3px 8px; font-size: 13px; border-radius: 6px; background: #fff; }
+  .gapsum .nb.miss { border: 2px solid #b3261e; color: #b3261e; font-weight: 600; }
+  .gapsum .nb.ph { border: 1px solid #e0b35a; background: #fff4dc; color: #6b4a00; }
   .lfilter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   .lfilter .chip.on { background: #1f5fa5; border-color: #1f5fa5; color: #fff; }
   .lfilter input[type=search] { flex: 1 1 100%; font-size: 16px; padding: 8px; border: 1px solid #bbb; border-radius: 8px; }
@@ -155,7 +153,7 @@
         <button type="button" class="chip" data-f="all">全部の路線から探す</button>
       </div>
       <div id="listBody"></div>
-      <p class="hint">行やマスを押すと、その木を開きます。赤は異常のある項目、写真の「0」は未送信の部位です。番号の表の赤い枠は、まだ送っていない番号（抜け）です。番号が <input type="number" id="gapN" min="1" max="999" value="10" style="width:4em;font-size:14px"> より大きく飛んでいるところは、抜けではなく別のまとまりとして分けます。</p>
+      <p class="hint">行や番号を押すと、その木を開きます。赤は異常のある項目、写真の「0」は未送信の部位です。赤い枠の番号は、まだ何も送っていない番号（抜け）です。番号が <input type="number" id="gapN" min="1" max="999" value="10" style="width:4em;font-size:14px"> より大きく飛んでいるところは、抜けではなく別のまとまりとして分けます。</p>
     </div>
   </section>
 
@@ -343,10 +341,14 @@ function readTree() {
   t.number = parseInt($('number').value, 10) || 1;
   t.species = $('species').value.trim();
   t.diameter = $('diameter').value.trim();
-  store.inspector = $('inspector').value.trim();
+  // 診断済みの木を開いているときは、その木の点検者として持つ（端末の点検者は変えない）
+  if (t.inspector != null) t.inspector = $('inspector').value.trim();
+  else store.inspector = $('inspector').value.trim();
   saveStore();
   return t;
 }
+/** 今の木の点検者（診断済みの木はその木の点検者、それ以外は端末の点検者） */
+const inspectorNow = () => (store.tree.inspector != null ? store.tree.inspector : store.inspector) || '';
 
 /** 送っていない判定・写真があるか（木を変える前に確かめる） */
 function unsentWork() {
@@ -390,9 +392,12 @@ function treeChanged() {
   renderJudge();
   store.sent = [];
   store.tree.formOpened = false;
-  // 別の木になったので、樹種・直径は空にする（診断済みの木なら、送った値が入る）
+  // 別の木になったので、樹種・直径は空にし、点検者・点検日は端末の値に戻す（診断済みの木なら、送った値が入る）
   $('species').value = '';
   $('diameter').value = '';
+  delete store.tree.inspector;
+  $('inspector').value = store.inspector || '';
+  $('date').value = todayString();
   readTree();
   showStatus();
   renderParts();
@@ -528,6 +533,10 @@ async function lookupTree() {
       const get = (pre) => ((res.answers || []).find((a) => a.title.indexOf(pre) === 0) || {}).value || '';
       if (!$('species').value) $('species').value = get('樹種');
       if (!$('diameter').value) $('diameter').value = get('直径');
+      // 点検者・点検日も、その木で送った値にする（直して送り直しても、元の点検者・点検日のまま）
+      if (store.tree.inspector == null && get('点検者')) { store.tree.inspector = get('点検者'); $('inspector').value = store.tree.inspector; }
+      const d0 = get('点検日').replace(/[年月\/.]/g, '-').replace(/日/, '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (d0) $('date').value = d0[1] + '-' + d0[2].padStart(2, '0') + '-' + d0[3].padStart(2, '0');
       readTree();
       // 判定がまだ空なら、送った答えを入れる（直して送り直すときの下書き）
       const a = store.tree.answers || (store.tree.answers = {});
@@ -749,7 +758,7 @@ function buildParams(t) {
   } else {
     q.set(f.entries.date, date);
   }
-  if (store.inspector) q.set(f.entries.inspector, store.inspector);
+  if (inspectorNow()) q.set(f.entries.inspector, inspectorNow());
   if (t.species && f.entries.species) q.set(f.entries.species, t.species);
   if (t.diameter && f.entries.diameter) q.set(f.entries.diameter, t.diameter);
   const ans = store.tree.answers || {};
@@ -765,14 +774,14 @@ function buildParams(t) {
   if (!t.species) basic.push('樹種');
   if (!t.diameter) basic.push('直径');
   else if (!/^[1-9][0-9]*$/.test(String(t.diameter))) basic.push('直径（整数で）');
-  if (!store.inspector) basic.push('点検者');
+  if (!inspectorNow()) basic.push('点検者');
   return { q, missing: basic.concat(missing) };
 }
 
 /** 送る判定の中身を1つの文字列にする。送ったときと同じなら、判定は送り直さない */
 function judgeSig() {
   const t = store.tree;
-  return JSON.stringify([t.answers || {}, t.species || '', t.diameter || '', $('date').value || '', store.inspector || '']);
+  return JSON.stringify([t.answers || {}, t.species || '', t.diameter || '', $('date').value || '', inspectorNow()]);
 }
 
 // ───────── 判定の送信（フォームを開かずに、フォームへ直接送る） ─────────
@@ -787,7 +796,7 @@ async function submitDirect(msg, t, q) {
     try {
       res = await callGas({
         action: 'submit',
-        basic: { route: t.route, number: pad4(t.number), date: $('date').value || todayString(), inspector: store.inspector || '', species: t.species || '', diameter: t.diameter || '' },
+        basic: { route: t.route, number: pad4(t.number), date: $('date').value || todayString(), inspector: inspectorNow(), species: t.species || '', diameter: t.diameter || '' },
         answers: store.tree.answers || {},
       });
     } catch (e) {
@@ -1196,35 +1205,35 @@ function renderGaps(route, list) {
   if (!blocks.length) return;
   const sum = document.createElement('div');
   sum.className = 'gapsum';
-  const cur = parseInt($('number').value, 10) || 0;
+  // 番号を押すとその木を開く小さなボタン（抜けは赤い枠、写真だけの木は橙）
+  const numBtn = (n, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'nb ' + cls;
+    b.textContent = pad4(n);
+    b.onclick = () => openTreeFromList(route, pad4(n));
+    return b;
+  };
   blocks.forEach((bk, i) => {
     const line = document.createElement('div');
-    let text = pad4(bk.from) + '〜' + pad4(bk.to) + '　' + bk.n + '本　';
-    line.appendChild(document.createTextNode(text));
-    const m = document.createElement('span');
-    if (bk.miss.length) { m.className = 'bad'; m.textContent = '抜け：' + bk.miss.map(pad4).join('、'); }
-    else m.textContent = '抜けなし';
-    line.appendChild(m);
+    line.appendChild(document.createTextNode(pad4(bk.from) + '〜' + pad4(bk.to) + '　' + bk.n + '本　'));
+    if (bk.miss.length) {
+      const m = document.createElement('span');
+      m.className = 'bad';
+      m.textContent = '抜け ' + bk.miss.length + '本：';
+      line.appendChild(m);
+      bk.miss.forEach((n) => line.appendChild(numBtn(n, 'miss')));
+    } else line.appendChild(document.createTextNode('抜けなし'));
+    const ph = [];
+    for (let n = bk.from; n <= bk.to; n++) if (byNum[n] && !byNum[n].sent) ph.push(n);
+    if (ph.length) {
+      line.appendChild(document.createTextNode('　写真だけ：'));
+      ph.forEach((n) => line.appendChild(numBtn(n, 'ph')));
+    }
     if (i > 0) line.appendChild(document.createTextNode('（' + pad4(blocks[i - 1].to) + ' の次は ' + pad4(bk.from) + ' に飛んでいます）'));
     sum.appendChild(line);
   });
   box.appendChild(sum);
-  // 番号の表（緑＝診断済み、橙＝写真だけ、赤い枠＝抜け）
-  blocks.forEach((bk) => {
-    const g = document.createElement('div');
-    g.className = 'grid';
-    for (let n = bk.from; n <= bk.to; n++) {
-      const t = byNum[n];
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = n;
-      b.className = (!t ? 'miss' : t.sent ? '' : 'ph') + (n === cur ? ' cur' : '');
-      b.title = pad4(n) + (!t ? '：まだ送っていません' : t.sent ? '：診断済み' : '：写真だけ');
-      b.onclick = () => openTreeFromList(route, pad4(n));
-      g.appendChild(b);
-    }
-    box.appendChild(g);
-  });
 }
 function renderList() {
   const msg = $('listMsg'), body = $('listBody');
@@ -1565,7 +1574,7 @@ function showMain() {
   $('number').value = pad4(t.number);
   $('species').value = t.species || '';
   $('diameter').value = t.diameter || '';
-  $('inspector').value = store.inspector || '';
+  $('inspector').value = inspectorNow();
   $('date').value = todayString(); // 点検日は開いた日（変えたいときは手で直す）
   showStatus();
   renderParts();
