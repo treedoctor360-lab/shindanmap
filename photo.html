@@ -416,7 +416,6 @@ function badItems(sec) {
       if (/^点検2_4_/.test(k) && /^②/.test(v)) return false; // 「② 軽微な枯れ枝」は写真不要（異常の状況に書いても）
       if (noted(k)) return true;                              // ①でも、異常の状況に書いたら撮る
       if (!/^[②③④]/.test(v)) return false;
-      if (/^点検2_3_/.test(k) && /^③/.test(v)) return false; // 支柱の「③ 支柱の必要なし」は問題ではない
       return true;
     })
     .filter((k) => !sec || k.indexOf('点検' + sec + '_') === 0)
