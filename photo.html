@@ -172,7 +172,7 @@
     <div class="msg err" id="needMsg" hidden></div>
     <div id="parts"></div>
     <div class="msg" id="sendMsg"></div>
-    <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真はこの端末で縮小（長い辺 1600px）してから送ります。あとから撮り足して、もう一度「判定と写真を送信」を押してもかまいません（送った判定を変えていなければ、写真だけが送られます）。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
+    <p class="hint">「撮る」はカメラが開き、「選ぶ」はアルバムから選びます。写真は入れたそばから送ります（この端末で長い辺 1600px に縮小）。送れなかった写真は残り、電波が戻ったときや「判定と写真を送信」で送り直します。同じ部位に足すと「_2」「_3」…が付きます。「撮り直す」で選ぶと、その部位の送った写真は「差し替え前」フォルダへ移ります。緑の枠は送った写真で、押すと大きく見られます。</p>
   </section>
 
   <button id="btnAll" class="main" style="margin-bottom:6px">判定と写真を送信</button>
@@ -865,6 +865,7 @@ function renderParts() {
       input.onchange = () => {
         [...input.files].forEach((f) => picked[part].push({ file: f, preview: URL.createObjectURL(f), status: '', replace: !!replace }));
         renderParts();
+        autoSend(); // 撮ったそばから裏で送る（最後の「判定と写真を送信」を待たずに済む）
       };
       btn.appendChild(input);
       return btn;
@@ -916,7 +917,10 @@ function renderParts() {
       const del = document.createElement('button');
       del.textContent = '×';
       del.setAttribute('aria-label', 'この写真を外す');
-      del.onclick = () => { URL.revokeObjectURL(p.preview); picked[part].splice(i, 1); renderParts(); };
+      del.onclick = () => {
+        if (p.status === '送信中') { setMsg($('sendMsg'), '送信中の写真は外せません。送り終わってから、緑の枠の写真を押して「この写真を外す」で外してください', 'warn'); return; }
+        URL.revokeObjectURL(p.preview); picked[part].splice(i, 1); renderParts();
+      };
       t.append(img, del);
       if (p.status || p.replace) {
         const st = document.createElement('div');
@@ -971,6 +975,7 @@ function closeViewer() { viewerSeq++; $('viewer').hidden = true; viewerPhoto = n
 async function removeViewerPhoto() {
   const x = viewerPhoto;
   if (x && x.local) {
+    if (x.p.status === '送信中') { $('vRemoveMsg').textContent = '送信中です。送り終わってから、緑の枠の写真を押して外してください'; return; }
     // 送る前の写真は、一覧から外すだけ（まだどこにも送っていない）
     const list = picked[x.part] || [];
     const k = list.indexOf(x.p);
@@ -1037,16 +1042,17 @@ function setSending(on) {
 }
 
 /** 選んだ写真を送る。{done, failed} を返す */
-async function sendPhotos(msg, t) {
+async function sendPhotos(msg, t, only) {
   const parts = store.config.parts;
-  const total = pickedCount();
+  const ok = (q) => q.status !== '送信中' && (!only || only(q)); // ほかの送信で送っている写真は重ねて送らない
+  const total = parts.reduce((n, part) => n + picked[part].filter(ok).length, 0);
   const own = !sending; // 呼んだ側がもう送信中にしているときは、ここでは戻さない
   if (own) setSending(true);
   let done = 0, failed = 0;
   // 送る写真の一覧。撮り直しの指示は、その部位で最初の1枚にだけ付ける
   const jobs = [];
   parts.forEach((part) => {
-    picked[part].forEach((p, i) => jobs.push({ part, p, replace: !!p.replace && !picked[part].slice(0, i).some((q) => q.replace) }));
+    picked[part].forEach((p, i) => { if (ok(p)) jobs.push({ part, p, replace: !!p.replace && !picked[part].slice(0, i).some((q) => q.replace) }); });
   });
   const sendOne = async (job) => {
     const { part, p, replace } = job;
@@ -1079,6 +1085,39 @@ async function sendPhotos(msg, t) {
   if (own) setSending(false);
   return { done, failed };
 }
+
+// ───────── 撮ったそばから送る ─────────
+// 写真を入れたら裏で送り始める。送れなかった写真は残し、次に写真を入れたとき・電波が戻ったとき・送信ボタンで送り直す
+let autoPromise = null;
+function autoSend() {
+  if (autoPromise || !store.config) return autoPromise;
+  const t = readTree();
+  if (!t.route) { setMsg($('sendMsg'), '路線名を選ぶと、写真を送り始めます', 'warn'); return null; }
+  // 前に送れなかった写真も、この回で送り直す
+  store.config.parts.forEach((part) => picked[part].forEach((q) => { if (q.status === '失敗') q.status = ''; }));
+  autoPromise = (async () => {
+    let done = 0, failed = 0;
+    // 送っている間に撮り足した写真も続けて送る（失敗した写真は、この回では送り直さない）
+    while (store.config.parts.some((part) => picked[part].some((q) => q.status !== '失敗' && q.status !== '送信中'))) {
+      const r = await sendPhotos($('sendMsg'), t, (q) => q.status !== '失敗');
+      done += r.done; failed += r.failed;
+      if (!r.done && !r.failed) break;
+    }
+    if (!done && !failed) return;
+    const out = [];
+    if (done) out.push('写真 ' + done + ' 枚を送りました');
+    if (failed) out.push(failed + ' 枚が送れませんでした（電波が戻ったら送り直します。「判定と写真を送信」でも送れます）');
+    setMsg($('sendMsg'), out.join('。'), failed ? 'err' : 'ok');
+  })().finally(() => { autoPromise = null; updateNeeds(); });
+  return autoPromise;
+}
+/** 裏で送っている写真があれば、送り終わるまで待つ */
+async function waitAuto(msg) {
+  if (!autoPromise) return;
+  setMsg(msg, '写真を送り終わるのを待っています…');
+  await autoPromise;
+}
+window.addEventListener('online', () => { if (store.config && pickedCount()) autoSend(); });
 
 const pickedCount = () => store.config.parts.reduce((n, p) => n + picked[p].length, 0);
 
@@ -1134,8 +1173,9 @@ async function loadList() {
 // ───────── 判定と写真をまとめて送る ─────────
 let allArmed = false;
 async function sendAll() {
-  if (sending) return;
   const msg = $('allMsg');
+  if (autoPromise) { $('btnAll').disabled = true; await waitAuto(msg); $('btnAll').disabled = false; }
+  if (sending) return;
   const t = checkTree(msg);
   if (!t) return;
   const needForm = judgeSig() !== store.tree.sentSig;
@@ -1212,11 +1252,17 @@ async function refreshTreePhotos(t) {
 
 // ───────── 写真だけ送る（2台で分けるとき） ─────────
 async function sendPhotoOnly() {
-  if (sending) return;
   const msg = $('allMsg');
+  if (autoPromise) { $('btnPhotoOnly').disabled = true; await waitAuto(msg); $('btnPhotoOnly').disabled = false; }
+  if (sending) return;
   const t = checkTree(msg);
   if (!t) return;
-  if (!pickedCount()) { setMsg(msg, '送る写真がありません。③で「撮る」か「選ぶ」で入れてから押してください', 'warn'); return; }
+  if (!pickedCount()) {
+    const sentN = (store.sent || []).length;
+    if (sentN) setMsg(msg, '写真は送信済みです（' + sentN + ' 枚。判定はこの端末からは送っていません）', 'ok');
+    else setMsg(msg, '送る写真がありません。③で「撮る」か「選ぶ」で入れてから押してください', 'warn');
+    return;
+  }
   $('btnAll').disabled = true;
   $('btnPhotoOnly').disabled = true;
   setSending(true);
