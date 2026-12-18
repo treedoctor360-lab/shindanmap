@@ -366,8 +366,16 @@ function hasPhoto(part) {
 /** ②〜④を選んだ項目。sec を付けると、その点検の番号（点検1・点検2…）の項目だけ */
 function badItems(sec) {
   const ans = store.tree.answers || {};
-  return Object.keys(ans).filter((k) => !/^異常の状況/.test(k) && /^[②③④]/.test(ans[k] || ''))
-    .filter((k) => !/^点検2_3_/.test(k) || !/^③/.test(ans[k])) // 支柱の「③ 支柱の必要なし」は問題ではない
+  const noted = (k) => { const n = noteOf(k); return !!(n && String(ans[n] || '').trim()); }; // 異常の状況に書いてある
+  return Object.keys(ans).filter((k) => /^点検\d+_\d+_/.test(k))
+    .filter((k) => {
+      const v = ans[k] || '';
+      if (/^点検2_4_/.test(k) && /^②/.test(v)) return false; // 「② 軽微な枯れ枝」は写真不要（異常の状況に書いても）
+      if (noted(k)) return true;                              // ①でも、異常の状況に書いたら撮る
+      if (!/^[②③④]/.test(v)) return false;
+      if (/^点検2_3_/.test(k) && /^③/.test(v)) return false; // 支柱の「③ 支柱の必要なし」は問題ではない
+      return true;
+    })
     .filter((k) => !sec || k.indexOf('点検' + sec + '_') === 0)
     .map((k) => k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, ''));
 }
@@ -543,7 +551,7 @@ function renderJudge() {
     inp.className = 'note';
     inp.placeholder = ph;
     inp.value = ans[title] || '';
-    const save = () => { (store.tree.answers || (store.tree.answers = {}))[title] = inp.value.trim(); saveStore(); };
+    const save = () => { (store.tree.answers || (store.tree.answers = {}))[title] = inp.value.trim(); saveStore(); updateNeeds(); };
     inp.oninput = save;
     box.appendChild(inp);
     // 欄を押したときだけ出る、入力の手助け（よく使う言い回し・寸法の記号）
