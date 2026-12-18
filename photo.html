@@ -74,6 +74,16 @@
   .lrow b { font-size: 15px; margin-right: 6px; }
   .lrow .bad { color: #b3261e; font-weight: 600; }
   .lrow .sub2 { color: #555; font-size: 13px; }
+  .gapsum { font-size: 14px; line-height: 1.6; margin: 4px 0 6px; }
+  .gapsum .bad { color: #b3261e; font-weight: 600; }
+  .grid { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 10px; }
+  .grid button { width: 38px; height: 30px; padding: 0; font-size: 12px; border-radius: 5px; border: 1px solid #9bc59d; background: #e6f3e6; color: #1d4d1f; }
+  .grid button.ph { border-color: #e0b35a; background: #fff4dc; color: #6b4a00; }
+  .grid button.miss { border: 2px solid #b3261e; background: #fff; color: #b3261e; font-weight: 600; }
+  .grid button.cur { outline: 2px solid #1f5fa5; }
+  .lfilter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .lfilter .chip.on { background: #1f5fa5; border-color: #1f5fa5; color: #fff; }
+  .lfilter input[type=search] { flex: 1 1 100%; font-size: 16px; padding: 8px; border: 1px solid #bbb; border-radius: 8px; }
   details.answers summary { cursor: pointer; color: #1f5fa5; padding: 4px 0; }
   .ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 4px 0; border-top: 1px solid #f0f0f0; }
   .ans .q { color: #555; }
@@ -136,8 +146,16 @@
     <button id="btnList" class="small" style="margin-top:12px">この路線の一覧を見る</button>
     <div id="listBox" hidden style="margin-top:8px">
       <div class="msg" id="listMsg"></div>
+      <div id="gapBox"></div>
+      <div class="lfilter">
+        <input type="search" id="listQ" placeholder="探す（例：樹皮欠損、キノコ、アラカシ）">
+        <button type="button" class="chip" data-f="bad">②〜④あり</button>
+        <button type="button" class="chip" data-f="detail">詳細点検 要</button>
+        <button type="button" class="chip" data-f="photo">全景・根本の写真がない</button>
+        <button type="button" class="chip" data-f="all">全部の路線から探す</button>
+      </div>
       <div id="listBody"></div>
-      <p class="hint">行を押すと、その木を開きます。赤は異常のある項目、写真の「0」は未送信の部位です。</p>
+      <p class="hint">行やマスを押すと、その木を開きます。赤は異常のある項目、写真の「0」は未送信の部位です。番号の表の赤い枠は、まだ送っていない番号（抜け）です。番号が <input type="number" id="gapN" min="1" max="999" value="10" style="width:4em;font-size:14px"> より大きく飛んでいるところは、抜けではなく別のまとまりとして分けます。</p>
     </div>
   </section>
 
@@ -1122,26 +1140,129 @@ window.addEventListener('online', () => { if (store.config && pickedCount()) aut
 const pickedCount = () => store.config.parts.reduce((n, p) => n + picked[p].length, 0);
 
 // ───────── この路線の一覧 ─────────
+// 一覧は路線ごとに覚えておき、絞り込みや検索はページの中で行う
+const listCache = {};
+const listFilter = { bad: false, detail: false, photo: false, all: false };
+async function fetchList(route) {
+  const res = await callGas({ action: 'list', route });
+  if (!res.ok || !res.list) throw new Error(res.error || '受付（GAS）が古い版のようです。新しい版にしてデプロイし直してください');
+  listCache[route] = res.list;
+  return res.list;
+}
 async function loadList() {
+  const msg = $('listMsg');
+  const route = $('route').value;
+  if (!route) { setMsg(msg, '路線名を選んでください', 'warn'); $('listBody').textContent = ''; $('gapBox').textContent = ''; return; }
+  setMsg(msg, '読み込み中…');
+  try {
+    await fetchList(route);
+    if (listFilter.all) {
+      // 全部の路線から探すときは、ほかの路線も読む（1つずつ）
+      for (const r of store.config.routes || []) {
+        if (r === route) continue;
+        setMsg(msg, '読み込み中…（' + r + '）');
+        await fetchList(r);
+      }
+    }
+  } catch (e) { setMsg(msg, e.message && !/fetch|network|Failed/i.test(e.message) ? e.message : '読み込めませんでした（電波を確かめてください）', 'err'); return; }
+  renderList();
+}
+/** 木を開く（別の路線なら路線も切り替える） */
+function openTreeFromList(route, number) {
+  $('route').value = route;
+  $('number').value = number;
+  guardedTreeChange();
+  $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+/** 番号のまとまりと抜け（gap 以下の飛びは抜け、それより大きい飛びは別のまとまり） */
+function numberBlocks(nums, gap) {
+  const sorted = [...new Set(nums)].sort((a, b) => a - b);
+  const blocks = [];
+  sorted.forEach((n) => {
+    const last = blocks[blocks.length - 1];
+    if (last && n - last.to - 1 <= gap) { for (let k = last.to + 1; k < n; k++) last.miss.push(k); last.to = n; last.n++; }
+    else blocks.push({ from: n, to: n, n: 1, miss: [] });
+  });
+  return blocks;
+}
+function renderGaps(route, list) {
+  const box = $('gapBox');
+  box.textContent = '';
+  const gap = Math.max(1, parseInt($('gapN').value, 10) || 10);
+  const byNum = {};
+  list.forEach((t) => { byNum[parseInt(t.number, 10)] = t; });
+  const blocks = numberBlocks(Object.keys(byNum).map(Number), gap);
+  if (!blocks.length) return;
+  const sum = document.createElement('div');
+  sum.className = 'gapsum';
+  const cur = parseInt($('number').value, 10) || 0;
+  blocks.forEach((bk, i) => {
+    const line = document.createElement('div');
+    let text = pad4(bk.from) + '〜' + pad4(bk.to) + '　' + bk.n + '本　';
+    line.appendChild(document.createTextNode(text));
+    const m = document.createElement('span');
+    if (bk.miss.length) { m.className = 'bad'; m.textContent = '抜け：' + bk.miss.map(pad4).join('、'); }
+    else m.textContent = '抜けなし';
+    line.appendChild(m);
+    if (i > 0) line.appendChild(document.createTextNode('（' + pad4(blocks[i - 1].to) + ' の次は ' + pad4(bk.from) + ' に飛んでいます）'));
+    sum.appendChild(line);
+  });
+  box.appendChild(sum);
+  // 番号の表（緑＝診断済み、橙＝写真だけ、赤い枠＝抜け）
+  blocks.forEach((bk) => {
+    const g = document.createElement('div');
+    g.className = 'grid';
+    for (let n = bk.from; n <= bk.to; n++) {
+      const t = byNum[n];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = n;
+      b.className = (!t ? 'miss' : t.sent ? '' : 'ph') + (n === cur ? ' cur' : '');
+      b.title = pad4(n) + (!t ? '：まだ送っていません' : t.sent ? '：診断済み' : '：写真だけ');
+      b.onclick = () => openTreeFromList(route, pad4(n));
+      g.appendChild(b);
+    }
+    box.appendChild(g);
+  });
+}
+function renderList() {
   const msg = $('listMsg'), body = $('listBody');
   const route = $('route').value;
-  if (!route) { setMsg(msg, '路線名を選んでください', 'warn'); body.textContent = ''; return; }
-  setMsg(msg, '読み込み中…');
-  let res;
-  try { res = await callGas({ action: 'list', route }); }
-  catch (e) { setMsg(msg, '読み込めませんでした（電波を確かめてください）', 'err'); return; }
-  if (!res.ok || !res.list) { setMsg(msg, res.error || '受付（GAS）が古い版のようです。新しい版にしてデプロイし直してください', 'err'); return; }
+  const list = listCache[route] || [];
   body.textContent = '';
+  renderGaps(route, list);
   const parts = store.config.parts || [];
-  const sentN = res.list.filter((t) => t.sent).length;
-  setMsg(msg, route + '：診断済み ' + sentN + ' 本' + (res.list.length > sentN ? '（写真だけ ' + (res.list.length - sentN) + ' 本）' : ''), 'ok');
-  if (!res.list.length) { setMsg(msg, 'この路線はまだ何も送っていません'); return; }
+  const must = parts.filter((p) => MUST_PARTS.test(p));
+  const norm = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const words = norm($('listQ').value) ? $('listQ').value.normalize('NFKC').toLowerCase().split(/[\s、,]+/).filter(Boolean) : [];
+  // 探す路線（全部の路線のときは、読み込み済みの路線すべて）
+  const routes = listFilter.all ? (store.config.routes || []).filter((r) => listCache[r]) : [route];
+  const rows = [];
+  routes.forEach((r) => (listCache[r] || []).forEach((t) => rows.push({ route: r, t })));
+  const hit = rows.filter(({ route: r, t }) => {
+    if (listFilter.bad && !(t.bad || []).length) return false;
+    if (listFilter.detail && t.detail !== '要') return false;
+    if (listFilter.photo && !must.some((p) => !(t.photos[p] || 0))) return false;
+    if (words.length) {
+      const hay = norm([r, t.number, t.species, (t.bad || []).join(' '), t.detail ? '詳細点検' + t.detail : ''].join(' '));
+      if (!words.every((w) => hay.indexOf(norm(w)) >= 0)) return false;
+    }
+    return true;
+  });
+  const filtering = words.length || listFilter.bad || listFilter.detail || listFilter.photo || listFilter.all;
+  const sentN = list.filter((t) => t.sent).length;
+  if (!rows.length) { setMsg(msg, 'この路線はまだ何も送っていません'); return; }
+  setMsg(msg, filtering
+    ? '見つかった木：' + hit.length + ' 本' + (listFilter.all ? '（全部の路線）' : '')
+    : route + '：診断済み ' + sentN + ' 本' + (list.length > sentN ? '（写真だけ ' + (list.length - sentN) + ' 本）' : ''), 'ok');
   const cur = pad4(parseInt($('number').value, 10) || 0);
-  res.list.forEach((t) => {
+  hit.forEach(({ route: r, t }) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'lrow' + (t.number === cur ? ' cur' : '');
+    b.className = 'lrow' + (r === route && t.number === cur ? ' cur' : '');
     const add = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; b.appendChild(e); return e; };
+    if (r !== route) { add('span', r, 'sub2'); b.appendChild(document.createElement('br')); }
     add('b', t.number);
     add('span', t.sent ? [t.species, t.diameter ? t.diameter + 'cm' : '', t.date].filter(Boolean).join('　') : '判定はまだ送っていません', t.sent ? '' : 'bad');
     b.appendChild(document.createElement('br'));
@@ -1160,12 +1281,7 @@ async function loadList() {
       if (!n) e.className = 'bad';
       ph.appendChild(e);
     });
-    b.onclick = () => {
-      $('number').value = t.number;
-      guardedTreeChange();
-      $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る';
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    };
+    b.onclick = () => openTreeFromList(r, t.number);
     body.appendChild(b);
   });
 }
@@ -1472,6 +1588,17 @@ $('btnList').onclick = () => {
   $('listBox').hidden = false; $('btnList').textContent = '一覧を閉じる';
   loadList();
 };
+$('listQ').addEventListener('input', () => { if (listCache[$('route').value]) renderList(); });
+$('gapN').addEventListener('change', () => { if (listCache[$('route').value]) renderList(); });
+document.querySelectorAll('.lfilter .chip').forEach((c) => {
+  c.onclick = () => {
+    const f = c.dataset.f;
+    listFilter[f] = !listFilter[f];
+    c.classList.toggle('on', listFilter[f]);
+    if (f === 'all' && listFilter.all) loadList(); // ほかの路線を読む
+    else if (listCache[$('route').value]) renderList();
+  };
+});
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
 $('btnForm').onclick = openForm;
 $('btnAll').onclick = sendAll;
