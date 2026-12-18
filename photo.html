@@ -366,7 +366,7 @@ function hasPhoto(part) {
 function badItems() {
   const ans = store.tree.answers || {};
   return Object.keys(ans).filter((k) => !/^異常の状況/.test(k) && /^[②③④]/.test(ans[k] || ''))
-    .map((k) => k.replace(/^点検\d+_\d+_/, '').replace(/（.*$/, ''));
+    .map((k) => k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, ''));
 }
 /** まだ写真がない、撮るべき部位 [{ part, why }] */
 function photoNeeds() {
@@ -452,7 +452,7 @@ function renderAnswers(answers) {
     row.className = 'ans';
     const q = document.createElement('div');
     q.className = 'q';
-    q.textContent = a.title.replace(/^点検\d+_\d+_/, '');
+    q.textContent = a.title.replace(/^点検(\d+_\d+)_/, '$1 ');
     const v = document.createElement('div');
     v.className = 'a';
     v.textContent = a.value || '―';
@@ -588,7 +588,7 @@ function renderJudge() {
     if (it.kind !== 'choice') return;
     const wrap = document.createElement('div'); wrap.className = 'jq';
     const t = document.createElement('div'); t.className = 'jt';
-    t.textContent = it.title.replace(/^点検\d+_\d+_/, '') + (it.required ? '' : '（任意）');
+    t.textContent = it.title.replace(/^点検(\d+_\d+)_/, '$1 ') + (it.required ? '' : '（任意）');
     wrap.appendChild(t);
     const chips = document.createElement('div');
     chips.className = 'chips' + (it.choices.every((c) => c.length <= 4) ? ' row' : '');
@@ -650,7 +650,7 @@ function buildParams(t) {
     if (!it.entry) return;
     const v = ans[it.title];
     if (v) q.set(it.entry, v);
-    else if (it.kind === 'choice' && it.required) missing.push(it.title.replace(/^点検\d+_\d+_/, ''));
+    else if (it.kind === 'choice' && it.required) missing.push(it.title.replace(/^点検(\d+_\d+)_/, '$1 '));
   });
   // フォームの必須の欄（ページで確かめる。フォームに断られても、ページには理由が届かないため）
   const basic = [];
