@@ -385,7 +385,15 @@ function badItems(sec) {
       return true;
     })
     .filter((k) => !sec || k.indexOf('点検' + sec + '_') === 0)
-    .map((k) => k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, ''));
+    .reduce((out, k) => {
+      // 異常の状況に「、」などで分けて書いたものは、撮る写真も分けて出す
+      const label = k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, '');
+      const n = noteOf(k);
+      const frags = String((n && ans[n]) || '').split(/[、。，,]/).map((x) => x.trim()).filter(Boolean);
+      if (!frags.length) out.push(label);
+      else frags.forEach((f) => out.push(label + '：' + f));
+      return out;
+    }, []);
 }
 /** この木で撮る写真 [{ part, why, items, must, count }]（撮ったあとも残す） */
 function photoPlan() {
@@ -397,8 +405,8 @@ function photoPlan() {
   const bad2 = badItems(2);
   const abn = parts.find((p) => /異常/.test(p));
   const other = parts.find((p) => /その他/.test(p));
-  if (abn && bad1.length) plan.push({ part: abn, why: '異常の項目があります（' + bad1.join('、') + '）', items: bad1 });
-  if (other && bad2.length) plan.push({ part: other, why: '維持管理の項目があります（' + bad2.join('、') + '）', items: bad2 });
+  if (abn && bad1.length) plan.push({ part: abn, why: '異常の項目があります（' + bad1.length + ' か所）', items: bad1 });
+  if (other && bad2.length) plan.push({ part: other, why: '維持管理の項目があります（' + bad2.length + ' か所）', items: bad2 });
   plan.forEach((x) => { x.count = photoCount(x.part); });
   return plan;
 }
@@ -422,10 +430,15 @@ function updateNeeds() {
     const line = document.createElement('div');
     const mark = x.count === 0 ? '✕' : (x.items.length > 1 && x.count < x.items.length) ? '△' : '✓';
     let text = mark + ' ' + x.part + '：' + (x.count ? x.count + '枚' : 'まだ');
-    if (x.items.length) text += '（' + x.items.join('、') + '）';
-    if (x.items.length > 1 && x.count < x.items.length) text += ' … 項目が ' + x.items.length + ' つあります。それぞれ撮れているか確かめてください';
+    if (x.items.length > 1) text += '（撮る所が ' + x.items.length + ' か所' + (x.count < x.items.length ? '。それぞれ撮れているか確かめてください' : '') + '）';
     line.textContent = text;
     box.appendChild(line);
+    x.items.forEach((it) => {
+      const sub = document.createElement('div');
+      sub.style.cssText = 'margin-left:1.4em;font-size:13px';
+      sub.textContent = '・' + it;
+      box.appendChild(sub);
+    });
   });
   document.querySelectorAll('[data-need]').forEach((e) => { e.hidden = !plan.some((n) => n.part === e.dataset.need && n.count === 0); });
 }
