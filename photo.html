@@ -358,11 +358,19 @@ function checkTree(msgEl) {
 // ───────── 撮り忘れの確認 ─────────
 // 全景と根本はどの木も必ず撮る（ないと送らない）。判定に ②〜④（異常）があれば、異常個所の写真も撮る（注意のみ）
 const MUST_PARTS = /^(全景|根本|根元)$/; // どの木も必須の部位
-function hasPhoto(part) {
-  return (picked[part] || []).length > 0
-    || store.sent.some((x) => x.part === part)
-    || !!(treeRecord && (treeRecord.photos || []).some((x) => x.part === part));
+/** その部位の写真の枚数（送る前の写真＋送った写真。フォームで送った写真も含む） */
+function photoCount(part) {
+  const ids = new Set();
+  let n = (picked[part] || []).length;
+  (store.sent || []).concat((treeRecord && treeRecord.photos) || []).forEach((x) => {
+    if (x.part !== part) return;
+    const key = x.id || x.name;
+    if (key && ids.has(key)) return;
+    ids.add(key); n++;
+  });
+  return n;
 }
+function hasPhoto(part) { return photoCount(part) > 0; }
 /** ②〜④を選んだ項目。sec を付けると、その点検の番号（点検1・点検2…）の項目だけ */
 function badItems(sec) {
   const ans = store.tree.answers || {};
@@ -379,27 +387,47 @@ function badItems(sec) {
     .filter((k) => !sec || k.indexOf('点検' + sec + '_') === 0)
     .map((k) => k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, ''));
 }
-/** まだ写真がない、撮るべき部位 [{ part, why }] */
-function photoNeeds() {
+/** この木で撮る写真 [{ part, why, items, must, count }]（撮ったあとも残す） */
+function photoPlan() {
   const parts = (store.config && store.config.parts) || [];
-  const need = [];
-  parts.filter((p) => MUST_PARTS.test(p)).forEach((p) => need.push({ part: p, why: p + 'はどの木も撮ります', must: true }));
+  const plan = [];
+  parts.filter((p) => MUST_PARTS.test(p)).forEach((p) => plan.push({ part: p, why: p + 'はどの木も撮ります', items: [], must: true }));
   // 点検1（樹木の状態）の異常は「異常個所」、点検2（維持管理：支柱など）の問題は「その他」で撮る
   const bad1 = badItems(1);
   const bad2 = badItems(2);
   const abn = parts.find((p) => /異常/.test(p));
   const other = parts.find((p) => /その他/.test(p));
-  if (abn && bad1.length) need.push({ part: abn, why: '異常の項目があります（' + bad1.join('、') + '）' });
-  if (other && bad2.length) need.push({ part: other, why: '維持管理の項目があります（' + bad2.join('、') + '）' });
-  return need.filter((n) => !hasPhoto(n.part));
+  if (abn && bad1.length) plan.push({ part: abn, why: '異常の項目があります（' + bad1.join('、') + '）', items: bad1 });
+  if (other && bad2.length) plan.push({ part: other, why: '維持管理の項目があります（' + bad2.join('、') + '）', items: bad2 });
+  plan.forEach((x) => { x.count = photoCount(x.part); });
+  return plan;
 }
-/** ③の上の注意と、部位の「必要」の印を今の状態に合わせる */
+/** まだ写真がない、撮るべき部位 [{ part, why }] */
+function photoNeeds() { return photoPlan().filter((n) => n.count === 0); }
+/** ③の上の「撮る写真」の一覧と、部位の「必要」の印を今の状態に合わせる。撮ったあとも一覧は残す */
 function updateNeeds() {
-  const need = photoNeeds();
+  const plan = photoPlan();
   const box = $('needMsg');
-  box.hidden = !need.length;
-  box.textContent = need.length ? '撮り忘れに注意：' + need.map((n) => n.part + '（' + n.why + '）').join('、') : '';
-  document.querySelectorAll('[data-need]').forEach((e) => { e.hidden = !need.some((n) => n.part === e.dataset.need); });
+  box.textContent = '';
+  box.hidden = !plan.length;
+  if (!plan.length) return;
+  const missing = plan.some((x) => x.count === 0);
+  const few = plan.some((x) => x.items.length > 1 && x.count > 0 && x.count < x.items.length);
+  box.className = 'msg ' + (missing ? 'err' : few ? 'warn' : 'ok');
+  const head = document.createElement('div');
+  head.style.fontWeight = 'bold';
+  head.textContent = 'この木で撮る写真';
+  box.appendChild(head);
+  plan.forEach((x) => {
+    const line = document.createElement('div');
+    const mark = x.count === 0 ? '✕' : (x.items.length > 1 && x.count < x.items.length) ? '△' : '✓';
+    let text = mark + ' ' + x.part + '：' + (x.count ? x.count + '枚' : 'まだ');
+    if (x.items.length) text += '（' + x.items.join('、') + '）';
+    if (x.items.length > 1 && x.count < x.items.length) text += ' … 項目が ' + x.items.length + ' つあります。それぞれ撮れているか確かめてください';
+    line.textContent = text;
+    box.appendChild(line);
+  });
+  document.querySelectorAll('[data-need]').forEach((e) => { e.hidden = !plan.some((n) => n.part === e.dataset.need && n.count === 0); });
 }
 
 let treeRecord = null;   // { route, number, responses: [{ time, editUrl }], photos: [...] }
