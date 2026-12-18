@@ -363,9 +363,12 @@ function hasPhoto(part) {
     || store.sent.some((x) => x.part === part)
     || !!(treeRecord && (treeRecord.photos || []).some((x) => x.part === part));
 }
-function badItems() {
+/** ②〜④を選んだ項目。sec を付けると、その点検の番号（点検1・点検2…）の項目だけ */
+function badItems(sec) {
   const ans = store.tree.answers || {};
   return Object.keys(ans).filter((k) => !/^異常の状況/.test(k) && /^[②③④]/.test(ans[k] || ''))
+    .filter((k) => !/^点検2_3_/.test(k) || !/^③/.test(ans[k])) // 支柱の「③ 支柱の必要なし」は問題ではない
+    .filter((k) => !sec || k.indexOf('点検' + sec + '_') === 0)
     .map((k) => k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, ''));
 }
 /** まだ写真がない、撮るべき部位 [{ part, why }] */
@@ -373,9 +376,13 @@ function photoNeeds() {
   const parts = (store.config && store.config.parts) || [];
   const need = [];
   parts.filter((p) => MUST_PARTS.test(p)).forEach((p) => need.push({ part: p, why: p + 'はどの木も撮ります', must: true }));
-  const bad = badItems();
+  // 点検1（樹木の状態）の異常は「異常個所」、点検2（維持管理：支柱など）の問題は「その他」で撮る
+  const bad1 = badItems(1);
+  const bad2 = badItems(2);
   const abn = parts.find((p) => /異常/.test(p));
-  if (abn && bad.length) need.push({ part: abn, why: '異常の項目があります（' + bad.join('、') + '）' });
+  const other = parts.find((p) => /その他/.test(p));
+  if (abn && bad1.length) need.push({ part: abn, why: '異常の項目があります（' + bad1.join('、') + '）' });
+  if (other && bad2.length) need.push({ part: other, why: '維持管理の項目があります（' + bad2.join('、') + '）' });
   return need.filter((n) => !hasPhoto(n.part));
 }
 /** ③の上の注意と、部位の「必要」の印を今の状態に合わせる */
