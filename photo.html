@@ -876,6 +876,9 @@ function renderParts() {
       const img = document.createElement('img');
       img.src = p.preview;
       img.alt = part + ' ' + (i + 1);
+      img.style.cursor = 'zoom-in';
+      // 送る前の写真も、押すとページの中で大きく見られる（端末の中の写真なので電波は要らない）
+      img.onclick = () => openViewer({ local: true, part, p, name: '送る前の写真（' + part + ' ' + (i + 1) + '枚目）' });
       const del = document.createElement('button');
       del.textContent = '×';
       del.setAttribute('aria-label', 'この写真を外す');
@@ -911,8 +914,9 @@ async function openViewer(x) {
   $('vImg').removeAttribute('src');
   $('vImg').alt = x.name || '';
   $('vName').textContent = x.name || '';
-  $('vDrive').href = x.url;
+  $('vDrive').href = x.url || '#';
   $('vDrive').hidden = !x.url || x.url === '#';
+  if (x.local) { $('vImg').src = x.p.preview; $('vMsg').textContent = ''; return; }
   if (thumbCache[x.id]) $('vImg').src = thumbCache[x.id]; // まず小さい画像を出しておく
   if (bigCache[x.id]) { $('vImg').src = bigCache[x.id]; $('vMsg').textContent = ''; return; }
   $('vMsg').textContent = '大きい写真を読み込み中…';
@@ -932,6 +936,15 @@ function closeViewer() { viewerSeq++; $('viewer').hidden = true; viewerPhoto = n
 /** 送った写真を1枚だけ外す（消さずに「差し替え前」フォルダへ移す）。まちがい防止に2回押しで外す */
 async function removeViewerPhoto() {
   const x = viewerPhoto;
+  if (x && x.local) {
+    // 送る前の写真は、一覧から外すだけ（まだどこにも送っていない）
+    const list = picked[x.part] || [];
+    const k = list.indexOf(x.p);
+    if (k >= 0) { URL.revokeObjectURL(x.p.preview); list.splice(k, 1); }
+    closeViewer();
+    renderParts();
+    return;
+  }
   if (!x || !x.id) return;
   if (!removeArmed) {
     removeArmed = true;
