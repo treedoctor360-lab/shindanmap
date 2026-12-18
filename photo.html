@@ -126,6 +126,7 @@
       <input id="number" inputmode="numeric" maxlength="4">
       <button id="btnPlus" aria-label="1つ増やす">＋</button>
     </div>
+    <div class="msg" id="treeMsg"></div>
     <label class="f">樹種（カナ）<input id="species" placeholder="ケヤキ"></label>
     <div class="grid2">
       <label class="f">直径（cm・整数）<input id="diameter" inputmode="numeric" placeholder="32"></label>
@@ -327,6 +328,40 @@ function readTree() {
   store.inspector = $('inspector').value.trim();
   saveStore();
   return t;
+}
+
+/** 送っていない判定・写真があるか（木を変える前に確かめる） */
+function unsentWork() {
+  const out = [];
+  const ans = store.tree.answers || {};
+  if (Object.keys(ans).some((k) => ans[k]) && judgeSig() !== store.tree.sentSig) out.push('送っていない判定');
+  const n = pickedCount();
+  if (n) out.push('送っていない写真 ' + n + ' 枚');
+  return out;
+}
+let treeArmed = null; // { key, until }：2回目の同じ操作で変える
+/** 路線名・番号の欄を変えたあとに呼ぶ。送信中なら戻す。送っていないものがあれば1回目は戻して注意を出す */
+function guardedTreeChange() {
+  const msg = $('treeMsg');
+  const to = { route: $('route').value, number: pad4(parseInt($('number').value, 10) || 1) };
+  const back = () => { $('route').value = store.tree.route; $('number').value = pad4(store.tree.number); };
+  if (to.route === store.tree.route && to.number === pad4(store.tree.number)) { back(); return; }
+  if (sending) { back(); setMsg(msg, '送信中は、路線名・番号を変えられません。送信が終わってから変えてください', 'err'); return; }
+  const work = unsentWork();
+  const key = to.route + '|' + to.number;
+  if (work.length && !(treeArmed && treeArmed.key === key && Date.now() < treeArmed.until)) {
+    back();
+    treeArmed = { key, until: Date.now() + 8000 };
+    setMsg(msg, 'この木に' + work.join('と') + 'があります。変えると外れます（写真は別の木には付きません）。それでも ' + to.number + ' に変えるなら、もう一度同じ操作をしてください', 'err');
+    return;
+  }
+  treeArmed = null;
+  setMsg(msg, '');
+  $('route').value = to.route;
+  $('number').value = to.number;
+  // 送っていない写真は外す（新しい番号の木に付けないため）
+  Object.keys(picked).forEach((k) => { picked[k].forEach((q) => URL.revokeObjectURL(q.preview)); picked[k] = []; });
+  treeChanged();
 }
 
 /** 路線名・番号を変えたら別の木なので、送った写真の記録とフォームの印を消す */
@@ -995,12 +1030,19 @@ async function resizeToBase64(file) {
 }
 
 let sending = false;
+/** 送信中は、木（路線名・番号）を変える操作と「次の木へ」を押せなくする。送っている写真が別の木に付かないように */
+function setSending(on) {
+  sending = on;
+  ['route', 'number', 'btnPlus', 'btnMinus', 'btnNext'].forEach((id) => { $(id).disabled = on; });
+  setMsg($('treeMsg'), on ? '送信中は、路線名・番号を変えられません' : '', on ? 'warn' : '');
+}
 
 /** 選んだ写真を送る。{done, failed} を返す */
 async function sendPhotos(msg, t) {
   const parts = store.config.parts;
   const total = pickedCount();
-  sending = true;
+  const own = !sending; // 呼んだ側がもう送信中にしているときは、ここでは戻さない
+  if (own) setSending(true);
   let done = 0, failed = 0;
   // 送る写真の一覧。撮り直しの指示は、その部位で最初の1枚にだけ付ける
   const jobs = [];
@@ -1035,7 +1077,7 @@ async function sendPhotos(msg, t) {
   const rest = jobs.filter((j) => !j.replace);
   const worker = async () => { while (rest.length) await sendOne(rest.shift()); };
   await Promise.all([worker(), worker()]);
-  sending = false;
+  if (own) setSending(false);
   return { done, failed };
 }
 
@@ -1082,7 +1124,7 @@ async function loadList() {
     });
     b.onclick = () => {
       $('number').value = t.number;
-      treeChanged();
+      guardedTreeChange();
       $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -1135,7 +1177,7 @@ async function sendAll() {
   }
   allArmed = false;
   $('btnAll').disabled = true;
-  sending = true;
+  setSending(true);
   const result = [];
   let bad = false;
   if (needForm) {
@@ -1149,7 +1191,7 @@ async function sendAll() {
     if (r.done) result.push('写真 ' + r.done + ' 枚を送りました');
     if (r.failed) { result.push('写真 ' + r.failed + ' 枚が送れませんでした（電波のよい所で、もう一度押してください）'); bad = true; }
   }
-  sending = false;
+  setSending(false);
   $('btnAll').disabled = false;
   setMsg(msg, result.join('。'), bad ? 'err' : 'ok');
   lookupTree();
@@ -1178,9 +1220,9 @@ async function sendPhotoOnly() {
   if (!pickedCount()) { setMsg(msg, '送る写真がありません。③で「撮る」か「選ぶ」で入れてから押してください', 'warn'); return; }
   $('btnAll').disabled = true;
   $('btnPhotoOnly').disabled = true;
-  sending = true;
+  setSending(true);
   const r = await sendPhotos(msg, t);
-  sending = false;
+  setSending(false);
   $('btnAll').disabled = false;
   $('btnPhotoOnly').disabled = false;
   const out = [];
@@ -1194,6 +1236,7 @@ async function sendPhotoOnly() {
 let nextArmed = false;
 function nextTree() {
   const msg = $('nextMsg');
+  if (sending) { setMsg(msg, '送信中です。送信が終わってから押してください', 'err'); return; }
   const unsent = Object.keys(picked).reduce((n, k) => n + picked[k].length, 0);
   const warn = [];
   if (!store.tree.formOpened) warn.push('判定をまだ送信していません');
@@ -1375,10 +1418,10 @@ $('btnSave').onclick = saveSettings;
 $('profileSel').onchange = () => switchProfile($('profileSel').value);
 renderProfiles();
 $('btnCopyLink').onclick = copyLink;
-$('btnMinus').onclick = () => { $('number').value = pad4(Math.max(1, (parseInt($('number').value, 10) || 1) - 1)); treeChanged(); };
-$('btnPlus').onclick = () => { $('number').value = pad4((parseInt($('number').value, 10) || 0) + 1); treeChanged(); };
-$('number').onchange = () => { $('number').value = pad4(parseInt($('number').value, 10) || 1); treeChanged(); };
-$('route').onchange = () => { treeChanged(); if (!$('listBox').hidden) loadList(); };
+$('btnMinus').onclick = () => { $('number').value = pad4(Math.max(1, (parseInt($('number').value, 10) || 1) - 1)); guardedTreeChange(); };
+$('btnPlus').onclick = () => { $('number').value = pad4((parseInt($('number').value, 10) || 0) + 1); guardedTreeChange(); };
+$('number').onchange = () => { $('number').value = pad4(parseInt($('number').value, 10) || 1); guardedTreeChange(); };
+$('route').onchange = () => { guardedTreeChange(); if (!$('listBox').hidden) loadList(); };
 $('btnList').onclick = () => {
   if (!$('listBox').hidden) { $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る'; return; }
   $('listBox').hidden = false; $('btnList').textContent = '一覧を閉じる';
