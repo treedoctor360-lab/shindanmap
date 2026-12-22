@@ -416,6 +416,7 @@ function checkTree(msgEl) {
 // ───────── 撮り忘れの確認 ─────────
 // 全景と根本はどの木も必ず撮る（ないと送らない）。判定に ②〜④（異常）があれば、異常個所の写真も撮る（注意のみ）
 const MUST_PARTS = /^(全景|根本|根元)$/; // どの木も必須の部位
+const NO_PHOTO_NOTE = /株立/; // 異常の状況に書いても、写真を撮る所に数えないもの（株立の本数など）
 /** その部位の写真の枚数（送る前の写真＋送った写真。フォームで送った写真も含む） */
 function photoCount(part) {
   const ids = new Set();
@@ -432,7 +433,9 @@ function hasPhoto(part) { return photoCount(part) > 0; }
 /** ②〜④を選んだ項目。sec を付けると、その点検の番号（点検1・点検2…）の項目だけ */
 function badItems(sec) {
   const ans = store.tree.answers || {};
-  const noted = (k) => { const n = noteOf(k); return !!(n && String(ans[n] || '').trim()); }; // 異常の状況に書いてある
+  // 異常の状況を「、」などで分けたもの。株立（株立ち）の本数などは写真を撮る所に数えない
+  const fragsOf = (k) => { const n = noteOf(k); return String((n && ans[n]) || '').split(/[、。，,]/).map((x) => x.trim()).filter((x) => x && !NO_PHOTO_NOTE.test(x)); };
+  const noted = (k) => fragsOf(k).length > 0; // 異常の状況に（写真が要ることを）書いてある
   return Object.keys(ans).filter((k) => /^点検\d+_\d+_/.test(k))
     .filter((k) => {
       const v = ans[k] || '';
@@ -445,8 +448,7 @@ function badItems(sec) {
     .reduce((out, k) => {
       // 異常の状況に「、」などで分けて書いたものは、撮る写真も分けて出す
       const label = k.replace(/^点検(\d+_\d+)_/, '$1 ').replace(/（.*$/, '');
-      const n = noteOf(k);
-      const frags = String((n && ans[n]) || '').split(/[、。，,]/).map((x) => x.trim()).filter(Boolean);
+      const frags = fragsOf(k);
       if (!frags.length) out.push(label);
       else frags.forEach((f) => out.push(label + '：' + f));
       return out;
