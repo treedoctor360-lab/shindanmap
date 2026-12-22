@@ -16,6 +16,7 @@
   button { font-size: 16px; padding: 12px; border-radius: 8px; border: 1px solid #aaa; background: #fff; color: #222; }
   button.main { background: #1f5fa5; color: #fff; border-color: #1f5fa5; font-weight: 600; width: 100%; }
   button.sub { width: 100%; border-color: #1f5fa5; color: #1f5fa5; font-weight: 600; }
+  .moveRow { display: flex; gap: 8px; }  /* 前の木へ・次の木へ を横に並べる */
   button.small { padding: 8px 12px; font-size: 14px; }
   button:disabled { opacity: .5; }
   label.f { display: block; font-size: 14px; color: #555; margin: 10px 0 4px; }
@@ -194,7 +195,10 @@
   <button id="btnAll" class="main" style="margin-bottom:6px">判定と写真を送信</button>
   <button id="btnPhotoOnly" class="sub" style="margin-bottom:6px">写真だけ送る（判定は相方が送るとき）</button>
   <div class="msg" id="allMsg" style="margin-bottom:12px"></div>
-  <button id="btnNext" class="sub">次の木へ</button>
+  <div class="moveRow">
+    <button id="btnPrev" class="sub">◀ 前の木へ</button>
+    <button id="btnNext" class="sub">次の木へ ▶</button>
+  </div>
   <div class="msg" id="nextMsg"></div>
 </main>
 
@@ -1066,7 +1070,7 @@ let sending = false;
 /** 送信中は、木（路線名・番号）を変える操作と「次の木へ」を押せなくする。送っている写真が別の木に付かないように */
 function setSending(on) {
   sending = on;
-  ['route', 'number', 'btnPlus', 'btnMinus', 'btnNext'].forEach((id) => { $(id).disabled = on; });
+  ['route', 'number', 'btnPlus', 'btnMinus', 'btnPrev', 'btnNext'].forEach((id) => { $(id).disabled = on; });
   setMsg($('treeMsg'), on ? '送信中は、路線名・番号を変えられません' : '', on ? 'warn' : '');
 }
 
@@ -1404,28 +1408,37 @@ async function sendPhotoOnly() {
   lookupTree();
 }
 
-// ───────── 次の木へ ─────────
-let nextArmed = false;
-function nextTree() {
+// ───────── 前の木へ・次の木へ ─────────
+// 番号を1つ戻す・進める。送っていないものや撮り忘れがあれば、1回目は注意だけ出し、8秒以内にもう一度押すと移る
+let moveArmed = null; // 1回目に押したほう（-1 か 1）
+let moveTimer = null;
+function moveTree(delta) {
   const msg = $('nextMsg');
+  const name = delta < 0 ? '前の木へ' : '次の木へ';
   if (sending) { setMsg(msg, '送信中です。送信が終わってから押してください', 'err'); return; }
+  const t = readTree();
+  const to = (parseInt(t.number, 10) || 0) + delta;
+  if (to < 1) { setMsg(msg, 'これより前の番号はありません', 'err'); return; }
   const unsent = Object.keys(picked).reduce((n, k) => n + picked[k].length, 0);
+  const diagnosed = !!(treeRecord && treeRecord.responses && treeRecord.responses.length);
   const warn = [];
-  if (!store.tree.formOpened) warn.push('判定をまだ送信していません');
+  if (!store.tree.formOpened && !diagnosed) warn.push('判定をまだ送信していません');
+  else if (judgeSig() !== store.tree.sentSig) warn.push('直した判定をまだ送信していません');
   if (unsent) warn.push('送っていない写真が ' + unsent + ' 枚あります');
   const need = photoNeeds();
   if (need.length) warn.push('撮り忘れ：' + need.map((n) => n.part).join('・'));
-  if (warn.length && !nextArmed) {
-    // 確認ダイアログを使わず、2回押しで進む
-    nextArmed = true;
-    setMsg(msg, warn.join('。') + '。このまま進むなら、もう一度「次の木へ」を押してください', 'warn');
-    setTimeout(() => { nextArmed = false; }, 6000);
+  if (warn.length && moveArmed !== delta) {
+    // 確認ダイアログを使わず、2回押しで移る
+    moveArmed = delta;
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => { moveArmed = null; }, 8000);
+    setMsg(msg, warn.join('。') + '。このまま ' + pad4(to) + ' に移るなら、もう一度「' + name + '」を押してください', 'warn');
     return;
   }
-  nextArmed = false;
+  moveArmed = null;
+  clearTimeout(moveTimer);
   Object.keys(picked).forEach((k) => { picked[k].forEach((p) => URL.revokeObjectURL(p.preview)); picked[k] = []; });
-  const t = readTree();
-  store.tree = { route: t.route, number: (parseInt(t.number, 10) || 0) + 1, species: '', diameter: '', formOpened: false, answers: {} };
+  store.tree = { route: t.route, number: to, species: '', diameter: '', formOpened: false, answers: {} };
   store.sent = [];
   saveStore();
   closeForm();
@@ -1619,7 +1632,8 @@ $('btnEdit').onclick = openEdit;
 $('btnFormClose').onclick = closeForm;
 // フォームのタブから戻ってきたら、回答が増えていないか読み直す
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookupTree(); });
-$('btnNext').onclick = nextTree;
+$('btnPrev').onclick = () => moveTree(-1);
+$('btnNext').onclick = () => moveTree(1);
 
 // ───────── 起動 ─────────
 showMain();
