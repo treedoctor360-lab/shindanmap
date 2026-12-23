@@ -157,6 +157,14 @@
       <div class="circFoot"><button type="button" id="btnAddStem" class="small">＋幹</button><span id="circSum"></span></div>
     </div>
     <label class="f">点検者<input id="inspector" placeholder="姓・姓"></label>
+    <details id="moveBox" class="answers" hidden style="margin-top:12px">
+      <summary>路線名・番号をまちがえて送ったとき</summary>
+      <p class="hint">この木の判定と写真（ページから送った写真）を、正しい路線名・番号へ移します。写真の名前とフォルダも直ります。移す先にも記録があるときは移しません。</p>
+      <label class="f">正しい路線名<select id="moveRoute"></select></label>
+      <label class="f">正しい番号<input id="moveNumber" inputmode="numeric" maxlength="4"></label>
+      <button id="btnMove" class="small" style="margin-top:8px">この木の記録を移す</button>
+      <div class="msg" id="moveMsg"></div>
+    </details>
     <button id="btnList" class="small" style="margin-top:12px">この路線の一覧を見る</button>
     <div id="listBox" hidden style="margin-top:8px">
       <div class="msg" id="listMsg"></div>
@@ -533,6 +541,7 @@ async function lookupTree() {
   treeRecord = null;
   $('btnEdit').hidden = true;
   $('answers').hidden = true;
+  $('moveBox').hidden = true;
   if (!store.config || !t.route) { setMsg(info, ''); return; }
   const seq = ++lookupSeq;
   setMsg(info, 'この木の記録を確かめています…');
@@ -540,6 +549,7 @@ async function lookupTree() {
     const res = await callGas({ action: 'tree', route: t.route, number: pad4(t.number) });
     if (seq !== lookupSeq) return; // 途中で別の木に変わった
     treeRecord = { route: t.route, number: pad4(t.number), responses: res.responses, photos: res.photos };
+    showMoveBox(t, res.responses.length || (res.photos || []).some((x) => !x.form));
     store.sent = res.photos; // 受付にある写真を正とする
     saveStore();
     if (res.responses.length) {
@@ -1426,6 +1436,62 @@ async function sendPhotoOnly() {
   lookupTree();
 }
 
+// ───────── 路線名・番号をまちがえて送ったとき ─────────
+// 受付の move で、その木の判定（回答シート・索引）とページから送った写真を、正しい路線名・番号へ移す
+function showMoveBox(t, has) {
+  $('moveBox').hidden = !has;
+  if (!has) return;
+  const sel = $('moveRoute');
+  sel.textContent = '';
+  ((store.config && store.config.routes) || []).forEach((r) => {
+    const o = document.createElement('option');
+    o.value = r; o.textContent = r;
+    sel.appendChild(o);
+  });
+  sel.value = t.route;
+  $('moveNumber').value = pad4(t.number);
+  setMsg($('moveMsg'), '');
+}
+let moveRecArmed = null; // { key, until }：8秒以内に同じ先でもう一度押すと移す
+async function moveRecord() {
+  const msg = $('moveMsg');
+  const t = store.tree;
+  const toRoute = $('moveRoute').value;
+  const toNumber = pad4(parseInt($('moveNumber').value, 10) || 0);
+  if (!toRoute || toNumber === '0000') { setMsg(msg, '正しい路線名と番号を入れてください', 'err'); return; }
+  if (toRoute === t.route && toNumber === pad4(t.number)) { setMsg(msg, '今と同じ路線名・番号です。正しいほうに変えてから押してください', 'err'); return; }
+  if (sending) { setMsg(msg, '送信中です。送信が終わってから押してください', 'err'); return; }
+  const work = unsentWork();
+  if (work.length) { setMsg(msg, work.join('と') + 'があります。送ってから（または外してから）移してください', 'err'); return; }
+  const key = toRoute + '|' + toNumber;
+  if (!(moveRecArmed && moveRecArmed.key === key && Date.now() < moveRecArmed.until)) {
+    moveRecArmed = { key, until: Date.now() + 8000 };
+    setMsg(msg, t.route + ' ' + pad4(t.number) + ' の判定と写真を、' + toRoute + ' ' + toNumber + ' へ移します。よければ8秒以内にもう一度押してください', 'warn');
+    return;
+  }
+  moveRecArmed = null;
+  $('btnMove').disabled = true;
+  setMsg(msg, '移しています…（写真が多いと少しかかります）');
+  try {
+    const r = await callGas({ action: 'move', route: t.route, number: pad4(t.number), toRoute, toNumber });
+    // 移した先の木を開く
+    store.tree = { route: toRoute, number: parseInt(toNumber, 10), species: '', diameter: '', formOpened: false, answers: {} };
+    store.sent = [];
+    saveStore();
+    closeForm();
+    showMain();
+    await lookupTree();
+    const lost = (r.missing || []).length ? '。ドライブに見つからなかった写真：' + r.missing.join('、') : '';
+    setMsg($('treeMsg'), '移しました（判定 ' + r.rows + ' 件・写真 ' + r.photos + ' 枚）。今開いているのが移した先の ' + toRoute + ' ' + toNumber + ' です' + lost, lost ? 'warn' : 'ok');
+    Object.keys(listCache).forEach((k) => { delete listCache[k]; }); // 一覧は読み直す
+  } catch (e) {
+    const old = /知らない操作/.test(e.message) ? '（写真受付を新しいコードにして「新バージョン」でデプロイし直してください）' : '';
+    setMsg(msg, '移せませんでした：' + e.message + old, 'err');
+  } finally {
+    $('btnMove').disabled = false;
+  }
+}
+
 // ───────── 前の木へ・次の木へ ─────────
 // 番号を1つ戻す・進める。送っていないものや撮り忘れがあれば、1回目は注意だけ出し、8秒以内にもう一度押すと移る
 let moveArmed = null; // 1回目に押したほう（-1 か 1）
@@ -1696,6 +1762,7 @@ $('btnFormClose').onclick = closeForm;
 // フォームのタブから戻ってきたら、回答が増えていないか読み直す
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookupTree(); });
 $('btnPrev').onclick = () => moveTree(-1);
+$('btnMove').onclick = moveRecord;
 $('btnNext').onclick = () => moveTree(1);
 
 // ───────── 起動 ─────────
