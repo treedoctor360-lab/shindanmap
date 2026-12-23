@@ -25,6 +25,16 @@
   .num input { flex: 1; min-width: 0; width: 100%; font-size: 26px; text-align: center; padding: 6px; border: 1px solid #aaa; border-radius: 8px; }
   .num button { flex: 0 0 56px; width: 56px; font-size: 22px; padding: 6px; }
   .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  /* 周囲長から直径を出す欄 */
+  .circBox { margin: 8px 0 4px; padding: 8px 10px; background: #f4f7f3; border-radius: 8px; }
+  .circHead { font-size: 14px; color: #333; margin-bottom: 6px; }
+  .circHead span { font-size: 12px; color: #666; margin-left: 8px; }
+  .circRow { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .circRow input { width: 7em; font-size: 16px; padding: 8px; }
+  .circRow .circD { font-size: 14px; color: #555; flex: 1; }
+  .circRow button { padding: 6px 10px; font-size: 14px; }
+  .circFoot { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #1f5fa5; font-weight: 600; }
+  .circFoot button { white-space: nowrap; flex: none; }
   .part { border-top: 1px solid #eee; padding: 10px 0; }
   .part:first-of-type { border-top: none; }
   .part-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -140,6 +150,11 @@
     <div class="grid2">
       <label class="f">直径（cm・整数）<input id="diameter" inputmode="numeric" placeholder="32"></label>
       <label class="f">点検日<input id="date" type="date"></label>
+    </div>
+    <div class="circBox">
+      <div class="circHead">周囲長（cm）から直径を出す<span>株立は「＋幹」で幹を足す</span></div>
+      <div id="circList"></div>
+      <div class="circFoot"><button type="button" id="btnAddStem" class="small">＋幹</button><span id="circSum"></span></div>
     </div>
     <label class="f">点検者<input id="inspector" placeholder="姓・姓"></label>
     <button id="btnList" class="small" style="margin-top:12px">この路線の一覧を見る</button>
@@ -399,6 +414,7 @@ function treeChanged() {
   // 別の木になったので、樹種・直径は空にし、点検者・点検日は端末の値に戻す（診断済みの木なら、送った値が入る）
   $('species').value = '';
   $('diameter').value = '';
+  resetCirc();
   delete store.tree.inspector;
   $('inspector').value = store.inspector || '';
   $('date').value = todayString();
@@ -1572,6 +1588,49 @@ function showStatus() {
   $('formDone').hidden = !store.tree.formOpened;
 }
 
+// ───────── 周囲長から直径を出す ─────────
+// 幹ごとの周囲長（cm）を円周率で割って直径にし、株立は全部の幹の直径を足す。丸めは足し終わった合計で1回だけ（整数）
+function resetCirc() {
+  $('circList').textContent = '';
+  addStem();
+  updateCirc(false);
+}
+function addStem() {
+  const list = $('circList');
+  const row = document.createElement('div');
+  row.className = 'circRow';
+  const inp = document.createElement('input');
+  inp.inputMode = 'decimal';
+  inp.placeholder = '周囲長 cm';
+  inp.addEventListener('input', () => updateCirc(true));
+  const d = document.createElement('span');
+  d.className = 'circD';
+  row.appendChild(inp);
+  row.appendChild(d);
+  if (list.children.length) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = '×';
+    del.setAttribute('aria-label', 'この幹を消す');
+    del.onclick = () => { row.remove(); updateCirc(true); };
+    row.appendChild(del);
+  }
+  list.appendChild(row);
+  return inp;
+}
+/** 周囲長から直径を計算して表示する。fill なら直径の欄に入れる */
+function updateCirc(fill) {
+  let sum = 0, n = 0;
+  [...$('circList').querySelectorAll('.circRow')].forEach((row) => {
+    const v = parseFloat(String(row.querySelector('input').value).replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+    const d = v > 0 ? v / Math.PI : 0;
+    row.querySelector('.circD').textContent = d ? '→ 直径 ' + d.toFixed(1) + ' cm' : '';
+    if (d) { sum += d; n++; }
+  });
+  $('circSum').textContent = n ? (n > 1 ? n + '本の合計 ' + sum.toFixed(1) + ' cm → ' : '') + '直径 ' + Math.round(sum) + ' cm を入れました' : '';
+  if (fill && n) { $('diameter').value = String(Math.round(sum)); readTree(); }
+}
+
 function showMain() {
   const sel = $('route');
   sel.textContent = '';
@@ -1589,6 +1648,7 @@ function showMain() {
   $('number').value = pad4(t.number);
   $('species').value = t.species || '';
   $('diameter').value = t.diameter || '';
+  resetCirc();
   $('inspector').value = inspectorNow();
   $('date').value = todayString(); // 点検日は開いた日（変えたいときは手で直す）
   showStatus();
@@ -1624,6 +1684,7 @@ document.querySelectorAll('.lfilter .chip').forEach((c) => {
   };
 });
 ['species', 'diameter', 'inspector'].forEach((id) => $(id).addEventListener('change', readTree));
+$('btnAddStem').onclick = () => { addStem().focus(); };
 $('btnForm').onclick = openForm;
 $('btnAll').onclick = sendAll;
 $('btnPhotoOnly').onclick = sendPhotoOnly;
