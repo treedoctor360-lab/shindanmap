@@ -421,6 +421,8 @@ function treeChanged() {
   readTree();
   showStatus();
   renderParts();
+  // 前の木の「判定を送信しました」などが残らないように消す
+  ['sendMsg', 'formMsg', 'allMsg', 'nextMsg'].forEach((id) => setMsg($(id), ''));
   lookupTree();
 }
 
