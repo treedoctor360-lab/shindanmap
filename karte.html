@@ -59,7 +59,7 @@
     body { background: #fff; }
     .ctrl { display: none; }
     .sheet { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
-    .sheet:last-child { page-break-after: auto; break-after: auto; }
+    #out > div:last-child > .sheet:last-child { page-break-after: auto; break-after: auto; }
   }
 </style>
 </head>
@@ -285,35 +285,53 @@ $('btnMake').onclick = async () => {
   $('btnMake').disabled = true; $('btnStop').disabled = false; $('btnPrint').disabled = true;
   const out = $('out');
   out.textContent = '';
+  // 木ごとの置き場所を先に並べておく（同時に作っても、並びは路線・番号の順のまま）
+  const holders = targets.map(() => { const h = document.createElement('div'); out.appendChild(h); return h; });
   const missing = [];
-  let done = 0;
-  for (const t of targets) {
-    if (stopping) break;
-    setMsg($('msg'), 'カルテを作っています… ' + done + ' / ' + targets.length + ' 本');
-    try {
-      const tree = await callGas({ action: 'tree', route: t.route, number: t.number });
-      if (!(tree.answers || []).length) { missing.push(t.route + ' ' + t.number); done++; continue; }
-      const { sheets, slots } = buildSheets(t.route, t.number, tree, t.text);
-      sheets.forEach((s) => out.appendChild(s));
-      // 写真は 3 枚ずつ並べて読み込む
-      let i = 0;
-      const worker = async () => {
-        while (i < slots.length && !stopping) {
-          const s = slots[i++];
-          try {
-            const src = await photoData(s.id);
-            const img = new Image(); img.src = src; s.box.textContent = ''; s.box.appendChild(img);
-          } catch (e) { s.box.textContent = ''; s.box.appendChild(el('span', 'none', '読み込めませんでした')); }
+  let treesDone = 0, photosAll = 0, photosDone = 0, treeIndex = 0, treesFinished = false;
+  const queue = []; // 読み込む写真
+  const progress = () => setMsg($('msg'), 'カルテを作っています… 木 ' + treesDone + ' / ' + targets.length + ' 本・写真 ' + photosDone + ' / ' + photosAll + ' 枚');
+  // 木の記録を 3 本ずつ同時に聞く
+  const treeWorker = async () => {
+    while (treeIndex < targets.length && !stopping) {
+      const k = treeIndex++;
+      const t = targets[k];
+      try {
+        const tree = await callGas({ action: 'tree', route: t.route, number: t.number });
+        if (!(tree.answers || []).length) missing.push(t.route + ' ' + t.number);
+        else {
+          const { sheets, slots } = buildSheets(t.route, t.number, tree, t.text);
+          sheets.forEach((sh) => holders[k].appendChild(sh));
+          slots.forEach((sl) => queue.push(sl));
+          photosAll += slots.length;
         }
-      };
-      await Promise.all([worker(), worker(), worker()]);
-    } catch (e) {
-      missing.push(t.route + ' ' + t.number + '（' + e.message + '）');
+      } catch (e) {
+        missing.push(t.route + ' ' + t.number + '（' + e.message + '）');
+      }
+      treesDone++;
+      progress();
     }
-    done++;
-  }
+  };
+  // 写真を 6 枚ずつ同時に取る（木の記録を聞いている間も進める）
+  const photoWorker = async () => {
+    while (!stopping) {
+      const sl = queue.shift();
+      if (!sl) { if (treesFinished) return; await new Promise((r) => setTimeout(r, 150)); continue; }
+      try {
+        const src = await photoData(sl.id);
+        const img = new Image(); img.src = src; sl.box.textContent = ''; sl.box.appendChild(img);
+      } catch (e) { sl.box.textContent = ''; sl.box.appendChild(el('span', 'none', '読み込めませんでした')); }
+      photosDone++;
+      progress();
+    }
+  };
+  progress();
+  const photoWorkers = [1, 2, 3, 4, 5, 6].map(photoWorker);
+  await Promise.all([treeWorker(), treeWorker(), treeWorker()]);
+  treesFinished = true;
+  await Promise.all(photoWorkers);
   $('btnMake').disabled = false; $('btnStop').disabled = true; $('btnPrint').disabled = false;
-  setMsg($('msg'), (stopping ? '止めました。' : '') + done + ' 本分を作りました。' + (missing.length ? '\n記録がなかった木：' + missing.join('、') : ''), missing.length ? 'warn' : 'ok');
+  setMsg($('msg'), (stopping ? '止めました。' : '') + treesDone + ' 本分を作りました（写真 ' + photosDone + ' / ' + photosAll + ' 枚）。' + (missing.length ? '\n記録がなかった木：' + missing.join('、') : ''), missing.length ? 'warn' : 'ok');
 };
 
 // 路線名の選択肢
