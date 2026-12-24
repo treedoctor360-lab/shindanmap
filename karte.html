@@ -75,14 +75,19 @@
   <div class="card">
     <h2>2. 出す木</h2>
     <div class="row"><label><input type="radio" name="mode" value="list" id="modeList" disabled> 確認一覧の木</label></div>
-    <div class="row"><label><input type="radio" name="mode" value="range" id="modeRange" checked> 路線と番号</label>
-      <select id="route"></select>
-      <input type="number" id="from" min="1" value="1"> 〜 <input type="number" id="to" min="1" value="20"></div>
-    <p class="hint">一度に出すのは 50 本くらいまでがおすすめです（写真を読み込むので時間がかかります）。</p>
+    <div class="row"><label><input type="radio" name="mode" value="all" id="modeAll" checked> 路線のすべての木</label>
+      <label><input type="radio" name="mode" value="range" id="modeRange"> 路線と番号</label></div>
+    <div class="row">路線 <select id="route"></select></div>
+    <div class="row" id="rangeRow">番号 <input type="number" id="from" min="1" value="1"> 〜 <input type="number" id="to" min="1" value="20"></div>
+    <div class="row">1回に出す本数 <input type="number" id="size" min="1" value="30"> 本ずつ
+      <select id="part"></select></div>
+    <p class="hint">木が多いときは、まとまりに分けて1つずつ出し、そのつど印刷・PDF にします（写真を読み込むので、30 本くらいずつがおすすめです）。</p>
+    <div class="msg" id="partMsg"></div>
   </div>
   <div class="card">
     <div class="row">
       <button class="main" id="btnMake">カルテを出す</button>
+      <button id="btnNextPart" disabled>次のまとまりを出す</button>
       <button id="btnStop" disabled>止める</button>
       <button id="btnPrint" disabled>印刷・PDF にする</button>
     </div>
@@ -152,6 +157,7 @@ $('listFile').onchange = async (e) => {
     $('modeList').disabled = false;
     $('modeList').checked = true;
     setMsg($('listMsg'), '確認一覧から ' + checkList.length + ' 本を読み込みました', 'ok');
+    prepare();
   } catch (err) {
     setMsg($('listMsg'), '読み込めませんでした：' + err.message, 'err');
   }
@@ -266,23 +272,66 @@ function buildSheets(route, number, tree, checkText) {
   return { sheets, slots };
 }
 
+// ───────── 出す木を決めて、まとまりに分ける ─────────
+let allTargets = [];
+let routeCache = {}; // 路線ごとの判定済みの木の番号（受付の一覧から）
+async function prepare() {
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  $('rangeRow').hidden = mode !== 'range';
+  allTargets = [];
+  if (mode === 'list') {
+    allTargets = checkList || [];
+  } else if (mode === 'all') {
+    const route = $('route').value;
+    if (!route || !store.url) return fillParts();
+    if (!routeCache[route]) {
+      setMsg($('partMsg'), 'この路線の木を調べています…');
+      try {
+        const res = await callGas({ action: 'list', route });
+        routeCache[route] = (res.list || []).filter((t) => t.sent > 0).map((t) => t.number);
+      } catch (e) { setMsg($('partMsg'), '路線の木を調べられませんでした：' + e.message, 'err'); return fillParts(); }
+    }
+    allTargets = routeCache[route].map((n) => ({ route, number: pad4(n), text: '' }));
+  } else {
+    const a = parseInt($('from').value, 10) || 1, b = parseInt($('to').value, 10) || a;
+    for (let n = Math.min(a, b); n <= Math.max(a, b); n++) allTargets.push({ route: $('route').value, number: pad4(n), text: '' });
+  }
+  fillParts();
+}
+function fillParts() {
+  const sz = Math.max(1, parseInt($('size').value, 10) || 30);
+  const sel = $('part');
+  const keep = sel.value;
+  sel.textContent = '';
+  for (let i = 0; i * sz < allTargets.length; i++) {
+    const a = allTargets[i * sz], b = allTargets[Math.min(allTargets.length, (i + 1) * sz) - 1];
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = (i + 1) + '：' + (a.route === b.route ? a.number + '〜' + b.number : a.number + '〜（路線が変わる）〜' + b.number) + '（' + (Math.min(allTargets.length, (i + 1) * sz) - i * sz) + '本）';
+    sel.appendChild(o);
+  }
+  if (keep && sel.querySelector('option[value="' + keep + '"]')) sel.value = keep;
+  setMsg($('partMsg'), allTargets.length ? '全部で ' + allTargets.length + ' 本、' + sel.options.length + ' つのまとまり' : '出す木がありません', allTargets.length ? 'ok' : 'warn');
+}
+['modeList', 'modeAll', 'modeRange'].forEach((id) => { $(id).onchange = () => { $('part').value = '0'; prepare(); }; });
+$('route').onchange = () => prepare();
+$('from').onchange = $('to').onchange = () => prepare();
+$('size').onchange = () => fillParts();
+$('btnNextPart').onclick = () => { $('part').value = String((parseInt($('part').value, 10) || 0) + 1); $('btnMake').click(); };
+
 // ───────── 出す ─────────
 let stopping = false;
 $('btnStop').onclick = () => { stopping = true; };
 $('btnPrint').onclick = () => window.print();
 $('btnMake').onclick = async () => {
   if (!store.url || !store.token || !store.config) { setMsg($('msg'), '「診断と写真」ページの設定がありません。同じ端末・同じブラウザで、先に「診断と写真」ページを開いて接続してください', 'err'); return; }
-  const mode = document.querySelector('input[name=mode]:checked').value;
-  let targets;
-  if (mode === 'list' && checkList) targets = checkList;
-  else {
-    const a = parseInt($('from').value, 10) || 1, b = parseInt($('to').value, 10) || a;
-    targets = [];
-    for (let n = Math.min(a, b); n <= Math.max(a, b); n++) targets.push({ route: $('route').value, number: pad4(n), text: '' });
-  }
+  if (!allTargets.length) await prepare();
+  const sz = Math.max(1, parseInt($('size').value, 10) || 30);
+  const pi = parseInt($('part').value, 10) || 0;
+  const targets = allTargets.slice(pi * sz, pi * sz + sz);
   if (!targets.length) { setMsg($('msg'), '出す木がありません', 'err'); return; }
   stopping = false;
-  $('btnMake').disabled = true; $('btnStop').disabled = false; $('btnPrint').disabled = true;
+  $('btnMake').disabled = true; $('btnStop').disabled = false; $('btnPrint').disabled = true; $('btnNextPart').disabled = true;
   const out = $('out');
   out.textContent = '';
   // 木ごとの置き場所を先に並べておく（同時に作っても、並びは路線・番号の順のまま）
@@ -331,7 +380,8 @@ $('btnMake').onclick = async () => {
   treesFinished = true;
   await Promise.all(photoWorkers);
   $('btnMake').disabled = false; $('btnStop').disabled = true; $('btnPrint').disabled = false;
-  setMsg($('msg'), (stopping ? '止めました。' : '') + treesDone + ' 本分を作りました（写真 ' + photosDone + ' / ' + photosAll + ' 枚）。' + (missing.length ? '\n記録がなかった木：' + missing.join('、') : ''), missing.length ? 'warn' : 'ok');
+  $('btnNextPart').disabled = !(pi + 1 < $('part').options.length);
+  setMsg($('msg'), '【' + $('part').options[pi].textContent + '】' + (stopping ? '止めました。' : '') + treesDone + ' 本分を作りました（写真 ' + photosDone + ' / ' + photosAll + ' 枚）。' + (missing.length ? '\n記録がなかった木：' + missing.join('、') : ''), missing.length ? 'warn' : 'ok');
 };
 
 // 路線名の選択肢
@@ -339,10 +389,11 @@ $('btnMake').onclick = async () => {
 // 「診断と写真」ページの「この木をカルテで見る」から開いたとき：その木をすぐ出す
 (() => {
   const q = new URLSearchParams(location.search);
+  if (q.get('from')) { $('modeRange').checked = true; }
   if (q.get('route')) $('route').value = q.get('route');
   if (q.get('from')) $('from').value = q.get('from');
   if (q.get('to')) $('to').value = q.get('to');
-  if (q.get('auto') === '1' && store.url) $('btnMake').click();
+  prepare().then(() => { if (q.get('auto') === '1' && store.url) $('btnMake').click(); });
 })();
 if (!store.url) setMsg($('msg'), '「診断と写真」ページの設定が見つかりません。同じ端末・同じブラウザで、先に「診断と写真」ページを開いて接続してください', 'warn');
 </script>
