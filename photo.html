@@ -166,6 +166,7 @@
       <div class="msg" id="moveMsg"></div>
     </details>
     <button id="btnList" class="small" style="margin-top:12px">この路線の一覧を見る</button>
+    <button id="btnKarte" class="small" style="margin-top:12px">この木をカルテで見る（別のタブ）</button>
     <div id="listBox" hidden style="margin-top:8px">
       <div class="msg" id="listMsg"></div>
       <div id="gapBox"></div>
@@ -1735,6 +1736,14 @@ $('btnMinus').onclick = () => { $('number').value = pad4(Math.max(1, (parseInt($
 $('btnPlus').onclick = () => { $('number').value = pad4((parseInt($('number').value, 10) || 0) + 1); guardedTreeChange(); };
 $('number').onchange = () => { $('number').value = pad4(parseInt($('number').value, 10) || 1); guardedTreeChange(); };
 $('route').onchange = () => { guardedTreeChange(); if (!$('listBox').hidden) loadList(); };
+// 確認用カルテ（karte.html）を別のタブで開き、今の木を出す
+$('btnKarte').onclick = () => {
+  const route = $('route').value || store.tree.route;
+  const number = parseInt($('number').value, 10) || store.tree.number;
+  if (!route) return;
+  const q = new URLSearchParams({ route, from: number, to: number, auto: '1' });
+  window.open('karte.html?' + q.toString(), '_blank');
+};
 $('btnList').onclick = () => {
   if (!$('listBox').hidden) { $('listBox').hidden = true; $('btnList').textContent = 'この路線の一覧を見る'; return; }
   $('listBox').hidden = false; $('btnList').textContent = '一覧を閉じる';
