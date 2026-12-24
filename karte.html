@@ -318,6 +318,14 @@ $('btnMake').onclick = async () => {
 
 // 路線名の選択肢
 ((store.config && store.config.routes) || []).forEach((r) => { const o = document.createElement('option'); o.value = r; o.textContent = r; $('route').appendChild(o); });
+// 「診断と写真」ページの「この木をカルテで見る」から開いたとき：その木をすぐ出す
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get('route')) $('route').value = q.get('route');
+  if (q.get('from')) $('from').value = q.get('from');
+  if (q.get('to')) $('to').value = q.get('to');
+  if (q.get('auto') === '1' && store.url) $('btnMake').click();
+})();
 if (!store.url) setMsg($('msg'), '「診断と写真」ページの設定が見つかりません。同じ端末・同じブラウザで、先に「診断と写真」ページを開いて接続してください', 'warn');
 </script>
 <footer class="ctrl" style="font-size:11px;color:#888;text-align:center">© 2026– Koh Kitsukawa. All rights reserved.</footer>
