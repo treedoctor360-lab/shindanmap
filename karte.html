@@ -69,7 +69,7 @@
   <div class="card">
     <h2>1. 確認一覧（任意）</h2>
     <div class="row"><input type="file" id="listFile" accept=".xlsx"></div>
-    <p class="hint">「全数調査の確認一覧」の Excel を選ぶと、そのシート「木ごとの確認」の木だけを出し、確認することをカルテに載せます。ファイルはこの端末の中で読むだけで、どこにも送りません。</p>
+    <p class="hint">「全数調査の確認一覧」か「全数調査の確認結果」の Excel を選ぶと、そのシート「木ごとの確認」の木だけを出し、確認することをカルテに載せます。ファイルはこの端末の中で読むだけで、どこにも送りません。</p>
     <div class="msg" id="listMsg"></div>
   </div>
   <div class="card">
@@ -151,9 +151,15 @@ $('listFile').onchange = async (e) => {
     const ws = wb.Sheets['木ごとの確認'];
     if (!ws) throw new Error('シート「木ごとの確認」が見つかりません');
     const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
-    checkList = rows.filter((r) => r['路線名'] && r['番号']).map((r) => ({
-      route: String(r['路線名']), number: pad4(String(r['番号']).replace(/\D/g, '')), text: String(r['確認すること'] || ''),
-    }));
+    // 列名は「確認すること」でも「確認すること（元の一覧）」でも読む。判断・答え・仕様書の列があれば下に足す
+    const pick = (r, head) => { const k = Object.keys(r).find((x) => x.startsWith(head)); return k ? String(r[k] || '').trim() : ''; };
+    checkList = rows.filter((r) => r['路線名'] && r['番号']).map((r) => {
+      const lines = [pick(r, '確認すること')];
+      const memo = pick(r, '書き込み'); if (memo) lines.push('判断：' + memo);
+      const ans = pick(r, '答え'); if (ans) lines.push('答え：' + ans);
+      const spec = pick(r, '仕様書から'); if (spec) lines.push('仕様書から：' + spec.replace(/\n/g, '\n　'));
+      return { route: String(r['路線名']), number: pad4(String(r['番号']).replace(/\D/g, '')), text: lines.filter(Boolean).join('\n') };
+    });
     $('modeList').disabled = false;
     $('modeList').checked = true;
     setMsg($('listMsg'), '確認一覧から ' + checkList.length + ' 本を読み込みました', 'ok');
