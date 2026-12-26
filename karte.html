@@ -23,35 +23,35 @@
   .ok { color: #2b7a1e; } .warn { color: #a36200; } .err { color: #b3261e; }
   [hidden] { display: none !important; }
 
-  /* ───── カルテ（A4 縦） ───── */
-  .sheet { width: 210mm; min-height: 297mm; margin: 0 auto 12px; padding: 9mm 10mm; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); font-size: 9pt; }
-  .k-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 2mm; }
-  .k-title { font-size: 14pt; font-weight: 700; }
-  .k-meta { font-size: 9pt; text-align: right; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border: 0.3mm solid #444; padding: 0.8mm 1.5mm; vertical-align: middle; }
-  .basic th { background: #eef2ea; font-weight: 600; width: 16mm; white-space: nowrap; }
-  .basic td { font-size: 10pt; }
-  .judge { margin-top: 2mm; }
-  .judge th.grp { background: #dfe8d8; text-align: left; font-size: 9pt; }
-  .judge td.code { width: 9mm; text-align: center; color: #555; }
-  .judge td.name { width: 38mm; }
-  .judge td.val { width: 54mm; }
-  .judge td.note { font-size: 8.5pt; }
-  .judge tr.bad td { font-weight: 700; }
-  .judge tr.chk td { background: #fff4b8; }
-  .worst { float: right; font-weight: 700; }
-  .check { margin-top: 2mm; border: 0.5mm solid #c98a00; background: #fffbe6; padding: 1.5mm 2mm; font-size: 8.5pt; white-space: pre-wrap; }
+  /* ───── カルテ（A4 縦）：会社のカルテ様式に合わせた形 ───── */
+  .sheet { width: 210mm; min-height: 297mm; margin: 0 auto 12px; padding: 8mm 9mm; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); font-size: 8.5pt; }
+  .k-title { text-align: center; font-size: 14pt; font-weight: 700; letter-spacing: 0.35em; }
+  .k-meta { display: flex; justify-content: flex-end; gap: 12mm; font-size: 9pt; margin: 1mm 0 1.5mm; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border: 0.25mm solid #333; padding: 0.6mm 1.2mm; vertical-align: middle; }
+  th { font-weight: 400; background: #f2f2f2; }
+  .blk { margin-top: 1.8mm; }
+  .side { width: 13mm; text-align: center; font-size: 7.5pt; background: #f2f2f2; line-height: 1.3; }
+  .basic td { text-align: center; }
+  .basic td.route { text-align: left; }
+  .k th.h { text-align: center; }
+  .k td { height: 5.4mm; padding-top: 0.3mm; padding-bottom: 0.3mm; }
+  .k td.name, .k td.val { white-space: nowrap; overflow: hidden; }
+  .k td.name { font-size: 8pt; }
+  .k td.name.long { font-size: 6pt; }
+  .k td.note { font-size: 8pt; }
+  .k tr.chk td { background: #fff4b8; }
+  .check { margin-top: 1.8mm; border: 0.5mm solid #c98a00; background: #fffbe6; padding: 1.2mm 2mm; font-size: 8pt; white-space: pre-wrap; }
   .check b { display: block; margin-bottom: 0.5mm; }
-  .photos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2mm; margin-top: 2.5mm; }
-  .photos.big { grid-template-columns: repeat(3, 1fr); gap: 3mm; }
-  .ph { border: 0.3mm solid #444; break-inside: avoid; }
-  .ph .cap { font-size: 8pt; padding: 0.5mm 1mm; background: #eef2ea; border-bottom: 0.3mm solid #444; }
-  .ph .img { height: 60mm; display: flex; align-items: center; justify-content: center; background: #fafafa; }
-  .photos.big .ph .img { height: 78mm; }
-  .ph img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .photos td.cell { padding: 0; vertical-align: top; }
+  .ph .cap { font-size: 7.5pt; text-align: center; padding: 0.3mm 1mm; border-bottom: 0.25mm solid #333; min-height: 4mm; }
+  .ph .img { height: 56mm; display: flex; align-items: center; justify-content: center; }
+  .sheet.has-check .ph .img { height: 44mm; }
+  .sheet.long-check .ph .img { height: 34mm; }
+  .sheet.cont .ph .img { height: 68mm; }
+  .ph img { max-width: 92%; max-height: 92%; object-fit: contain; }
   .ph .none { color: #999; font-size: 8pt; }
-  .cont { font-size: 10pt; font-weight: 600; margin-bottom: 2mm; }
+  .nophoto { padding: 3mm; color: #777; }
   .foot { font-size: 7pt; color: #888; text-align: center; margin-top: 2mm; }
 
   @page { size: A4 portrait; margin: 0; }
@@ -186,60 +186,92 @@ async function photoData(id) {
 // ───────── 1本分のカルテを作る ─────────
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+// 項目名：途中の（）は省き、最後の（）は残す（例：樹皮欠損（木部露出）・腐朽 → 樹皮欠損・腐朽）
+const formName = (title) => String(title).replace(/^点検\d+_\d+_/, '').replace(/（[^）]*）(?=.)/g, '');
+const ROMAN = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ'];
+const needBox = (v) => (/不要/.test(v) ? '■不要　□要' : /要/.test(v) ? '□不要　■要' : '□不要　□要');
+
 function buildSheets(route, number, tree, checkText) {
   const ans = {};
   (tree.answers || []).forEach((a) => { ans[a.title] = a.value; });
   const find = (prefix) => { const k = Object.keys(ans).find((t) => t.indexOf(prefix) === 0); return k ? ans[k] : ''; };
   const sheets = [];
-  const s1 = el('div', 'sheet');
-  sheets.push(s1);
+  const diam = find('直径');
 
-  // 見出し・基本情報
-  const head = el('div', 'k-head');
-  head.appendChild(el('div', 'k-title', '樹木点検カルテ（確認用）'));
-  head.appendChild(el('div', 'k-meta', '点検日 ' + (find('点検日') || '—') + '　点検者 ' + (find('点検者') || '—')));
-  s1.appendChild(head);
-  const basic = el('table', 'basic');
-  const tr1 = el('tr');
-  [['路線名', route], ['番号', number], ['樹種', find('樹種')], ['直径', (find('直径') || '—') + ' cm']].forEach(([h, v]) => {
-    tr1.appendChild(el('th', '', h)); tr1.appendChild(el('td', '', v || '—'));
-  });
-  basic.appendChild(tr1);
-  s1.appendChild(basic);
+  // 見出し・点検日・点検者・基本情報（つづきのページにも同じものを出す）
+  const header = (sheet, title) => {
+    sheet.appendChild(el('div', 'k-title', title));
+    const meta = el('div', 'k-meta');
+    meta.appendChild(el('span', '', '点検日：' + (find('点検日') || '')));
+    meta.appendChild(el('span', '', '点検者：' + (find('点検者') || '')));
+    sheet.appendChild(meta);
+    const t = el('table', 'basic');
+    const cg = el('colgroup');
+    ['13mm', '12mm', '', '15mm', '14mm', '10mm', '24mm', '10mm', '14mm'].forEach((w) => { const c = el('col'); if (w) c.style.width = w; cg.appendChild(c); });
+    t.appendChild(cg);
+    const tr = el('tr');
+    tr.appendChild(el('th', 'side', '基本情報'));
+    const cells = [['路線名', route, 'route'], ['樹木番号', number, ''], ['樹種', find('樹種'), ''], ['直径', diam ? diam + 'cm' : '', '']];
+    cells.forEach(([h, v, cls]) => {
+      tr.appendChild(el('th', '', h));
+      tr.appendChild(el('td', cls, v || ''));
+    });
+    t.appendChild(tr);
+    sheet.appendChild(t);
+  };
+
+  // 確認することが長いときは写真を小さくして1ページに収める
+  const chkLines = checkText ? checkText.split('\n').length : 0;
+  const s1 = el('div', 'sheet' + (chkLines ? ' has-check' : '') + (chkLines > 5 ? ' long-check' : ''));
+  sheets.push(s1);
+  header(s1, '樹 木 点 検 カ ル テ（確認用）');
 
   // 確認することに出てくる項目（1_6 など）は黄色にする
   const chkCodes = new Set((checkText.match(/\d+_\d+/g) || []));
 
-  // 判定の表
-  const tbl = el('table', 'judge');
+  // 判定の表（見出しごと）：左に見出し、項目・判定・異常の状況
+  const worsts = [];
   groups().forEach((g) => {
     let worst = 0;
-    g.items.forEach((it) => { const v = String(ans[it.title] || ''); worst = Math.max(worst, MARK[v.charAt(0)] || 0); });
-    const th = el('th', 'grp', g.title || '');
-    th.colSpan = 4;
-    th.appendChild(el('span', 'worst', worst ? '判定 ' + worst : ''));
-    const trh = el('tr'); trh.appendChild(th); tbl.appendChild(trh);
+    const t = el('table', 'k blk');
+    const cg = el('colgroup');
+    ['13mm', '60mm', '44mm', ''].forEach((w) => { const c = el('col'); if (w) c.style.width = w; cg.appendChild(c); });
+    t.appendChild(cg);
+    const trh = el('tr');
+    const side = el('th', 'side', g.title || ''); side.rowSpan = g.items.length + 1;
+    trh.appendChild(side);
+    ['項目', '判定', '異常の状況（位置・大きさなど）'].forEach((h) => trh.appendChild(el('th', 'h', h)));
+    t.appendChild(trh);
     g.items.forEach((it) => {
       const v = String(ans[it.title] || '');
+      worst = Math.max(worst, MARK[v.charAt(0)] || 0);
       const tr = el('tr');
-      if ((MARK[v.charAt(0)] || 0) >= 2) tr.classList.add('bad');
       if (chkCodes.has(codeOf(it.title))) tr.classList.add('chk');
-      tr.appendChild(el('td', 'code', codeOf(it.title)));
-      tr.appendChild(el('td', 'name', shortName(it.title)));
-      tr.appendChild(el('td', 'val', v || '—'));
+      const nm = codeOf(it.title) + ' ' + formName(it.title);
+      tr.appendChild(el('td', 'name' + (nm.length > 22 ? ' long' : ''), nm));
+      tr.appendChild(el('td', 'val', v));
       tr.appendChild(el('td', 'note', ans[noteOf(it.title)] || ''));
-      tbl.appendChild(tr);
+      t.appendChild(tr);
     });
+    s1.appendChild(t);
+    worsts.push([g.title || '', worst]);
   });
-  extraItems().forEach((it) => {
+
+  // 判定（見出しごとのいちばん悪い判定をⅠ〜Ⅳで）と、ほかの選択（詳細点検の要否など）
+  const jt = el('table', 'k blk');
+  const cg = el('colgroup');
+  ['13mm', '60mm', ''].forEach((w) => { const c = el('col'); if (w) c.style.width = w; cg.appendChild(c); });
+  jt.appendChild(cg);
+  const extras = extraItems();
+  const rows = worsts.map(([t, w]) => [t, ROMAN[w] || '']).concat(extras.map((it) => [it.title, /要否/.test(it.title) ? needBox(String(ans[it.title] || '')) : (ans[it.title] || '')]));
+  rows.forEach(([h, v], i) => {
     const tr = el('tr');
-    const td = el('td', 'name', it.title); td.colSpan = 2;
-    tr.appendChild(td);
-    const v = el('td', 'val', ans[it.title] || '—'); v.colSpan = 2;
-    tr.appendChild(v);
-    tbl.appendChild(tr);
+    if (i === 0) { const side = el('th', 'side', '判定'); side.rowSpan = rows.length; tr.appendChild(side); }
+    tr.appendChild(el('td', 'name', h));
+    tr.appendChild(el('td', 'val', v));
+    jt.appendChild(tr);
   });
-  s1.appendChild(tbl);
+  s1.appendChild(jt);
 
   if (checkText) {
     const box = el('div', 'check');
@@ -248,31 +280,42 @@ function buildSheets(route, number, tree, checkText) {
     s1.appendChild(box);
   }
 
-  // 写真：部位の順（受付の設定の順）に並べ、1ページ目に 8 枚、残りは次のページに 9 枚ずつ
+  // 写真：部位の順（受付の設定の順）。1ページ目に 4枚×2段、残りはつづきのページに 4枚×3段
   const parts = (store.config && store.config.parts) || [];
   const photos = (tree.photos || []).slice().sort((a, b) => parts.indexOf(a.part) - parts.indexOf(b.part));
   const count = {};
   photos.forEach((p) => { count[p.part] = (count[p.part] || 0) + 1; p.label = p.part + (count[p.part] > 1 ? '（' + count[p.part] + '）' : ''); });
   const slots = [];
-  const addGrid = (sheet, list, big) => {
-    const grid = el('div', 'photos' + (big ? ' big' : ''));
-    list.forEach((p) => {
-      const box = el('div', 'ph');
-      box.appendChild(el('div', 'cap', p.label));
-      const imgBox = el('div', 'img');
-      imgBox.appendChild(el('span', 'none', '読み込み中…'));
-      box.appendChild(imgBox);
-      grid.appendChild(box);
-      slots.push({ id: p.id, box: imgBox });
-    });
-    sheet.appendChild(grid);
+  const addGrid = (sheet, list, rowsN) => {
+    const t = el('table', 'photos blk');
+    const cg2 = el('colgroup');
+    ['13mm', '', '', '', ''].forEach((w) => { const c = el('col'); if (w) c.style.width = w; cg2.appendChild(c); });
+    t.appendChild(cg2);
+    for (let r = 0; r < rowsN; r++) {
+      const tr = el('tr');
+      if (r === 0) { const side = el('th', 'side', '被害部位写真'); side.rowSpan = rowsN; tr.appendChild(side); }
+      for (let c = 0; c < 4; c++) {
+        const p = list[r * 4 + c];
+        const td = el('td', 'cell');
+        const box = el('div', 'ph');
+        box.appendChild(el('div', 'cap', p ? p.label : ''));
+        const imgBox = el('div', 'img');
+        if (p) { imgBox.appendChild(el('span', 'none', '読み込み中…')); slots.push({ id: p.id, box: imgBox }); }
+        box.appendChild(imgBox);
+        td.appendChild(box);
+        tr.appendChild(td);
+      }
+      t.appendChild(tr);
+    }
+    sheet.appendChild(t);
   };
-  if (!photos.length) s1.appendChild(el('p', 'cont', '写真がありません'));
-  addGrid(s1, photos.slice(0, 8), false);
-  for (let i = 8; i < photos.length; i += 9) {
-    const s = el('div', 'sheet');
-    s.appendChild(el('div', 'cont', route + '　' + number + '　写真のつづき'));
-    addGrid(s, photos.slice(i, i + 9), true);
+  if (!photos.length) s1.appendChild(el('div', 'nophoto', '写真がありません'));
+  else addGrid(s1, photos.slice(0, 8), 2);
+  for (let i = 8; i < photos.length; i += 12) {
+    const s = el('div', 'sheet cont');
+    header(s, '樹 木 点 検 カ ル テ（写真のつづき）');
+    const rest = photos.slice(i, i + 12);
+    addGrid(s, rest, Math.ceil(rest.length / 4));
     sheets.push(s);
   }
   return { sheets, slots };
